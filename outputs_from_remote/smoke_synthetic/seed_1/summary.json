@@ -1,0 +1,18 @@
+{
+  "best_round": 1,
+  "best_mean_test_acc": 0.615234375,
+  "topology_lambda2": 0.80473792552948,
+  "spectral_gap": 0.19526207447052002,
+  "best_metrics": {
+    "round": 1,
+    "train_loss": 0.6912854686379433,
+    "mean_test_acc": 0.615234375,
+    "worst_client_acc": 0.390625,
+    "client_acc_std": 0.1496532246444572,
+    "consensus_gap": 0.005596923641860485,
+    "mean_model_norm": 1.8212881088256836,
+    "mean_train_acc": 0.640625,
+    "mean_test_loss": 0.6917084529995918,
+    "fedavg_gap_l2": 0.0055969240493141115
+  }
+}

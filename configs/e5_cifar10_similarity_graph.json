@@ -1,0 +1,32 @@
+{
+  "experiment_name": "e5_cifar10_similarity_graph",
+  "seed": 1,
+  "method": "similarity_dsgd",
+  "dataset": {
+    "name": "cifar10",
+    "path": "./data",
+    "num_clients": 25,
+    "partition": "pathological",
+    "classes_per_client": 2,
+    "image_size": 32
+  },
+  "model": {
+    "name": "resnet18"
+  },
+  "training": {
+    "rounds": 300,
+    "local_epochs": 1,
+    "batch_size": 64,
+    "lr": 0.1,
+    "momentum": 0.9,
+    "weight_decay": 0.0005,
+    "scheduler": "cosine",
+    "eval_every": 1,
+    "communication_interval": 1
+  },
+  "topology": {
+    "name": "similarity_aware",
+    "similarity_reference": "ring",
+    "chi_horizon": 300
+  }
+}

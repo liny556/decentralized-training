@@ -1,0 +1,32 @@
+{
+  "experiment_name": "s3_synthetic_fedavg_gap",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "num_clients": 16,
+    "train_size": 128,
+    "test_size": 512,
+    "dimension": 2048,
+    "width": 1024,
+    "signal_classes": 4,
+    "signal_norm": 8.0,
+    "noise_std": 1.0,
+    "signal_layout": "clustered"
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "width": 1024
+  },
+  "training": {
+    "rounds": 1000,
+    "batch_size": 128,
+    "lr": 0.01,
+    "scheduler": "none",
+    "eval_every": 10
+  },
+  "topology": {
+    "name": "star",
+    "chi_horizon": 1000
+  }
+}

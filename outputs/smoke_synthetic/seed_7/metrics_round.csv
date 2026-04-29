@@ -1,0 +1,2 @@
+round,train_loss,mean_test_acc,worst_client_acc,client_acc_std,consensus_gap,mean_model_norm,mean_train_acc,mean_test_loss,fedavg_gap_l2
+1,0.6927145346999168,0.556640625,0.125,0.267563868233333,0.005611170083284378,1.809203028678894,0.5546875,0.6926641725003719,0.005611170548945665

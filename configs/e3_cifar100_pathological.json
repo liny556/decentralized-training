@@ -1,0 +1,31 @@
+{
+  "experiment_name": "e3_cifar100_pathological",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "cifar100",
+    "path": "./data",
+    "num_clients": 25,
+    "partition": "pathological",
+    "classes_per_client": 10,
+    "image_size": 32
+  },
+  "model": {
+    "name": "resnet18"
+  },
+  "training": {
+    "rounds": 300,
+    "local_epochs": 1,
+    "batch_size": 64,
+    "lr": 0.1,
+    "momentum": 0.9,
+    "weight_decay": 0.0005,
+    "scheduler": "cosine",
+    "eval_every": 1,
+    "communication_interval": 1
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 300
+  }
+}

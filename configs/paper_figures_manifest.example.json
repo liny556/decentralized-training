@@ -1,0 +1,30 @@
+{
+  "f1": [
+    "outputs/s1_synthetic_convergence_all",
+    "outputs/s1_synthetic_convergence_ring",
+    "outputs/s1_synthetic_convergence_star"
+  ],
+  "f2": [
+    "outputs/s2_synthetic_clustered",
+    "outputs/s2_synthetic_alternating"
+  ],
+  "f3": [
+    "outputs/s3_synthetic_fedavg_gap_all",
+    "outputs/s3_synthetic_fedavg_gap_ring",
+    "outputs/s3_synthetic_fedavg_gap_star"
+  ],
+  "t1": [
+    "outputs/e1_cifar10_pathological",
+    "outputs/e2_cifar10_dirichlet_alpha01",
+    "outputs/e2_cifar10_dirichlet_alpha03",
+    "outputs/e2_cifar10_dirichlet_alpha08",
+    "outputs/e3_cifar100_pathological"
+  ],
+  "f4": [
+    "outputs/e4_digits5_feature_skew"
+  ],
+  "f5": [
+    "outputs/e5_cifar10_similarity_graph",
+    "outputs/e5_digits5_similarity_graph"
+  ]
+}

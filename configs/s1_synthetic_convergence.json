@@ -1,0 +1,36 @@
+{
+  "experiment_name": "s1_synthetic_convergence",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "num_clients": 64,
+    "train_size": 128,
+    "test_size": 512,
+    "dimension": 4096,
+    "width": 2048,
+    "signal_classes": 8,
+    "signal_norm": 8.0,
+    "noise_std": 1.0,
+    "signal_layout": "clustered"
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "width": 2048
+  },
+  "training": {
+    "rounds": 5000,
+    "local_epochs": 1,
+    "batch_size": 128,
+    "lr": 0.01,
+    "momentum": 0.0,
+    "weight_decay": 0.0,
+    "scheduler": "none",
+    "eval_every": 50,
+    "communication_interval": 1
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 5000
+  }
+}

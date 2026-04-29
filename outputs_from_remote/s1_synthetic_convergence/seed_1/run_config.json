@@ -1,0 +1,70 @@
+{
+  "experiment_name": "s1_synthetic_convergence",
+  "seed": 1,
+  "device": "auto",
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "path": "./data",
+    "num_clients": 64,
+    "partition": "pathological",
+    "classes_per_client": 2,
+    "dirichlet_alpha": 0.3,
+    "test_size": 512,
+    "train_size": 128,
+    "dimension": 4096,
+    "width": 2048,
+    "signal_classes": 8,
+    "signal_norm": 8.0,
+    "noise_std": 1.0,
+    "clients_per_domain": 5,
+    "image_size": 32,
+    "digits5_domains": [
+      "mnist",
+      "usps",
+      "svhn",
+      "mnist_m",
+      "synthdigits"
+    ],
+    "signal_layout": "clustered",
+    "normalize": true,
+    "prototype_samples": 256
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "num_classes": 1,
+    "hidden_channels": 64,
+    "width": 2048
+  },
+  "training": {
+    "rounds": 5000,
+    "local_epochs": 1,
+    "batch_size": 128,
+    "optimizer": "sgd",
+    "lr": 0.01,
+    "momentum": 0.0,
+    "weight_decay": 0.0,
+    "scheduler": "none",
+    "step_milestones": [],
+    "gamma": 0.1,
+    "eval_every": 50,
+    "communication_interval": 1,
+    "full_participation": true,
+    "num_workers": 0,
+    "pin_memory": false
+  },
+  "topology": {
+    "name": "ring",
+    "similarity_reference": "ring",
+    "similarity_knn": null,
+    "chi_horizon": 5000,
+    "lambda2": 0.9967904686927795,
+    "spectral_gap": 0.003209531307220459
+  },
+  "logging": {
+    "output_root": "./outputs",
+    "save_topology": true,
+    "save_splits": true,
+    "save_best_metrics": true
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "experiment_name": "s2_synthetic_clustered",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "num_clients": 64,
+    "train_size": 128,
+    "test_size": 512,
+    "dimension": 4096,
+    "width": 2048,
+    "signal_classes": 8,
+    "signal_norm": 8.0,
+    "noise_std": 1.0,
+    "signal_layout": "clustered"
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "width": 2048
+  },
+  "training": {
+    "rounds": 2000,
+    "batch_size": 128,
+    "lr": 0.01,
+    "scheduler": "none",
+    "eval_every": 20
+  },
+  "topology": {
+    "name": "meshgrid",
+    "chi_horizon": 2000
+  }
+}

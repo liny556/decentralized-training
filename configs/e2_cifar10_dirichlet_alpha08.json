@@ -1,0 +1,31 @@
+{
+  "experiment_name": "e2_cifar10_dirichlet_alpha08",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "cifar10",
+    "path": "./data",
+    "num_clients": 25,
+    "partition": "dirichlet",
+    "dirichlet_alpha": 0.8,
+    "image_size": 32
+  },
+  "model": {
+    "name": "resnet18"
+  },
+  "training": {
+    "rounds": 300,
+    "local_epochs": 1,
+    "batch_size": 64,
+    "lr": 0.1,
+    "momentum": 0.9,
+    "weight_decay": 0.0005,
+    "scheduler": "cosine",
+    "eval_every": 1,
+    "communication_interval": 1
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 300
+  }
+}
