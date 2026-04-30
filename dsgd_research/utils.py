@@ -43,7 +43,7 @@ def write_json(path: Path, payload: Dict) -> None:
 
 
 def flatten_state_dict(model: torch.nn.Module) -> torch.Tensor:
-    return torch.cat([param.detach().flatten().cpu() for param in model.parameters()])
+    return torch.cat([param.detach().flatten() for param in model.parameters()])
 
 
 def mean_state_norm(models: Iterable[torch.nn.Module]) -> float:
