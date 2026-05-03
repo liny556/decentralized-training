@@ -146,17 +146,17 @@ def _round_robin_batches(loaders: List[DataLoader]):
 
 def _gossip_mix(trainers: List[ClientTrainer], topology: TopologyInfo) -> None:
     state_dicts = [clone_state_dict(trainer.model) for trainer in trainers]
-    matrix = topology.matrix
-    for row, trainer in enumerate(trainers):
-        mixed = {}
-        for key in state_dicts[0]:
-            mixed_value = None
-            for col, state in enumerate(state_dicts):
-                weight = matrix[row, col].item()
-                contribution = state[key] * weight
-                mixed_value = contribution if mixed_value is None else mixed_value + contribution
-            mixed[key] = mixed_value
-        trainer.model.load_state_dict(mixed)
+    n = len(trainers)
+    new_states: List[dict] = [{} for _ in trainers]
+    for key in state_dicts[0]:
+        stacked = torch.stack([sd[key].float() for sd in state_dicts], dim=0)  # [N, *shape]
+        w = topology.matrix.to(stacked.device)
+        mixed = (w @ stacked.view(n, -1)).view(stacked.shape)  # [N, *shape]
+        orig_dtype = state_dicts[0][key].dtype
+        for i in range(n):
+            new_states[i][key] = mixed[i].to(orig_dtype)
+    for trainer, ns in zip(trainers, new_states):
+        trainer.model.load_state_dict(ns)
 
 
 def _fedavg_broadcast(trainers: List[ClientTrainer], weights: List[int]) -> None:
@@ -177,8 +177,8 @@ def _parameter_distance(models_a, models_b) -> float:
     total = 0.0
     count = 0
     for model_a, model_b in zip(models_a, models_b):
-        vec_a = torch.cat([p.detach().flatten().cpu() for p in model_a.parameters()])
-        vec_b = torch.cat([p.detach().flatten().cpu() for p in model_b.parameters()])
+        vec_a = torch.cat([p.detach().flatten() for p in model_a.parameters()])
+        vec_b = torch.cat([p.detach().flatten().to(vec_a.device) for p in model_b.parameters()])
         total += (vec_a - vec_b).norm(p=2).item()
         count += 1
     return total / max(count, 1)
@@ -352,11 +352,13 @@ def run_experiment(config: ExperimentConfig) -> Path:
 
     trainers = _build_trainers(config, bundle, device, base_state)
     reference_trainers = None
+    reference_topology = None
     if config.method in {"dsgd", "similarity_dsgd"} and config.topology.name != "all":
         reference_config = deepcopy(config)
         reference_config.method = "dsgd"
         reference_config.topology.name = "all"
         reference_trainers = _build_trainers(reference_config, bundle, device, base_state)
+        reference_topology = build_topology("all", len(bundle.clients))
 
     similarity = bundle.exact_similarity
     if similarity is None:
@@ -420,7 +422,6 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 )
 
         if reference_trainers is not None:
-            reference_topology = build_topology("all", len(bundle.clients))
             _run_synchronized_local_steps(
                 reference_trainers,
                 local_epochs=config.training.local_epochs,
