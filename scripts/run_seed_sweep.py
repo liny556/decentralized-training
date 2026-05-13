@@ -13,6 +13,8 @@ def main() -> None:
     parser.add_argument("--method", type=str, default=None, help="Optional method override.")
     parser.add_argument("--topology", type=str, default=None, help="Optional topology override.")
     parser.add_argument("--rounds", type=int, default=None, help="Optional rounds override.")
+    parser.add_argument("--data-path", type=str, default=None, help="Optional dataset root override.")
+    parser.add_argument("--output-root", type=str, default=None, help="Optional output root override.")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -25,6 +27,10 @@ def main() -> None:
             command.extend(["--topology", args.topology])
         if args.rounds is not None:
             command.extend(["--rounds", str(args.rounds)])
+        if args.data_path:
+            command.extend(["--data-path", args.data_path])
+        if args.output_root:
+            command.extend(["--output-root", args.output_root])
         print("Running:", " ".join(command))
         subprocess.run(command, check=True, cwd=root)
 

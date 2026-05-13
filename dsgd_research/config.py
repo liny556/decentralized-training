@@ -139,6 +139,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--topology", type=str, default=None, help="Optional topology override.")
     parser.add_argument("--rounds", type=int, default=None, help="Optional training rounds override.")
     parser.add_argument("--output-root", type=str, default=None, help="Optional output root override.")
+    parser.add_argument("--data-path", type=str, default=None, help="Optional dataset root override.")
     return parser.parse_args()
 
 
@@ -153,4 +154,6 @@ def apply_overrides(config: ExperimentConfig, args: argparse.Namespace) -> Exper
         config.training.rounds = args.rounds
     if args.output_root is not None:
         config.logging.output_root = args.output_root
+    if args.data_path is not None:
+        config.dataset.path = args.data_path
     return config

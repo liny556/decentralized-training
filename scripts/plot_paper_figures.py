@@ -91,6 +91,15 @@ def save_figure(fig: plt.Figure, path: Path) -> None:
     plt.close(fig)
 
 
+def _metric_column(df: pd.DataFrame, preferred: str, fallback: str) -> str:
+    return preferred if preferred in df.columns else fallback
+
+
+def _final_metric(record: RunRecord, preferred: str, fallback: str) -> float:
+    row = record.final_row
+    return float(row[preferred] if preferred in row else row[fallback])
+
+
 def plot_f1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     curve_df = combine_round_curves(records, label_for_legend)
     if curve_df.empty:
@@ -120,13 +129,14 @@ def plot_f2(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     if client_df.empty or "chi_hat" not in client_df.columns:
         return None
     client_df = client_df.copy()
-    client_df["test_error"] = 1.0 - client_df["test_acc"]
+    test_acc_col = _metric_column(client_df, "global_test_acc", "test_acc")
+    client_df["test_error"] = 1.0 - client_df[test_acc_col]
     hue = "signal_layout" if client_df["signal_layout"].nunique() > 1 else "plot_label"
     fig, ax = plt.subplots(figsize=(8.5, 6))
     sns.scatterplot(data=client_df, x="chi_hat", y="test_error", hue=hue, s=70, alpha=0.8, ax=ax)
     ax.set_title("F2: Synthetic Test Error vs $\\hat{\\chi}_k$")
     ax.set_xlabel("$\\hat{\\chi}_k$")
-    ax.set_ylabel("Client Test Error")
+    ax.set_ylabel("Global Test Error")
     path = output_dir / "f2_synthetic_chi_scatter.png"
     save_figure(fig, path)
     client_df.to_csv(output_dir / "f2_synthetic_chi_scatter.csv", index=False)
@@ -168,17 +178,27 @@ def plot_f3(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
 
 
 def _format_mean_std(mean: float, std: float) -> str:
-    return f"{mean:.4f} ± {std:.4f}"
+    return f"{mean:.4f} +/- {std:.4f}"
+
+
+def _dataset_partition_label(row: pd.Series) -> str:
+    if row["dataset_name"] == "digits5":
+        return "digits5\nfeature-skew"
+    if row["partition"] == "dirichlet" and pd.notna(row.get("dirichlet_alpha")):
+        return f"{row['dataset_name']}\ndirichlet alpha={row['dirichlet_alpha']}"
+    if row["partition"] == "pathological" and pd.notna(row.get("classes_per_client")):
+        return f"{row['dataset_name']}\npathological cpc={int(row['classes_per_client'])}"
+    return f"{row['dataset_name']}\n{row['partition']}"
 
 
 def plot_t1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     summary = final_metrics_dataframe(records)
     if summary.empty:
         return None
-    summary["dataset_partition"] = summary.apply(
-        lambda row: f"{row['dataset_name']}\n{row['partition']}" if row["dataset_name"] != "digits5" else "digits5\nfeature-skew",
-        axis=1,
-    )
+    mean_acc_col = _metric_column(summary, "mean_global_test_acc", "mean_test_acc")
+    worst_acc_col = _metric_column(summary, "worst_global_test_acc", "worst_client_acc")
+    std_acc_col = _metric_column(summary, "global_client_acc_std", "client_acc_std")
+    summary["dataset_partition"] = summary.apply(_dataset_partition_label, axis=1)
     summary["method_label"] = summary.apply(
         lambda row: "Similarity-aware"
         if row["method"] == "similarity_dsgd"
@@ -188,20 +208,20 @@ def plot_t1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     grouped = (
         summary.groupby(["dataset_partition", "method_label"])
         .agg(
-            mean_test_acc_mean=("mean_test_acc", "mean"),
-            mean_test_acc_std=("mean_test_acc", "std"),
-            worst_client_acc_mean=("worst_client_acc", "mean"),
-            worst_client_acc_std=("worst_client_acc", "std"),
-            client_acc_std_mean=("client_acc_std", "mean"),
-            client_acc_std_std=("client_acc_std", "std"),
+            mean_test_acc_mean=(mean_acc_col, "mean"),
+            mean_test_acc_std=(mean_acc_col, "std"),
+            worst_client_acc_mean=(worst_acc_col, "mean"),
+            worst_client_acc_std=(worst_acc_col, "std"),
+            client_acc_std_mean=(std_acc_col, "mean"),
+            client_acc_std_std=(std_acc_col, "std"),
         )
         .reset_index()
         .fillna(0.0)
     )
-    grouped["Mean Test Acc"] = grouped.apply(lambda row: _format_mean_std(row["mean_test_acc_mean"], row["mean_test_acc_std"]), axis=1)
-    grouped["Worst-Client Acc"] = grouped.apply(lambda row: _format_mean_std(row["worst_client_acc_mean"], row["worst_client_acc_std"]), axis=1)
-    grouped["Client Acc Std"] = grouped.apply(lambda row: _format_mean_std(row["client_acc_std_mean"], row["client_acc_std_std"]), axis=1)
-    table_df = grouped[["dataset_partition", "method_label", "Mean Test Acc", "Worst-Client Acc", "Client Acc Std"]]
+    grouped["Mean Global Test Acc"] = grouped.apply(lambda row: _format_mean_std(row["mean_test_acc_mean"], row["mean_test_acc_std"]), axis=1)
+    grouped["Worst Global Acc"] = grouped.apply(lambda row: _format_mean_std(row["worst_client_acc_mean"], row["worst_client_acc_std"]), axis=1)
+    grouped["Global Acc Std"] = grouped.apply(lambda row: _format_mean_std(row["client_acc_std_mean"], row["client_acc_std_std"]), axis=1)
+    table_df = grouped[["dataset_partition", "method_label", "Mean Global Test Acc", "Worst Global Acc", "Global Acc Std"]]
     csv_path = output_dir / "t1_empirical_summary.csv"
     table_df.to_csv(csv_path, index=False)
 
@@ -209,14 +229,14 @@ def plot_t1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     ax.axis("off")
     table = ax.table(
         cellText=table_df.values,
-        colLabels=["Dataset", "Method", "Mean Test Acc", "Worst-Client Acc", "Client Acc Std"],
+        colLabels=["Dataset", "Method", "Mean Global Test Acc", "Worst Global Acc", "Global Acc Std"],
         cellLoc="center",
         loc="center",
     )
     table.auto_set_font_size(False)
     table.set_fontsize(10)
     table.scale(1.1, 1.5)
-    ax.set_title("T1: Empirical Main Results", pad=16)
+    ax.set_title("T1: Empirical Main Results (Global Test)", pad=16)
     path = output_dir / "t1_empirical_summary.png"
     save_figure(fig, path)
     return path
@@ -226,11 +246,12 @@ def plot_f4(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     client_df = combine_client_metrics(records, label_for_legend)
     if client_df.empty or "chi_hat" not in client_df.columns:
         return None
+    test_acc_col = _metric_column(client_df, "global_test_acc", "test_acc")
     fig, ax = plt.subplots(figsize=(8.5, 6))
-    sns.scatterplot(data=client_df, x="chi_hat", y="test_acc", hue="domain", s=75, alpha=0.85, ax=ax)
+    sns.scatterplot(data=client_df, x="chi_hat", y=test_acc_col, hue="domain", s=75, alpha=0.85, ax=ax)
     ax.set_title("F4: Digits-5 Client Accuracy vs $\\hat{\\chi}_k$")
     ax.set_xlabel("$\\hat{\\chi}_k$")
-    ax.set_ylabel("Client Test Accuracy")
+    ax.set_ylabel("Global Test Accuracy")
     path = output_dir / "f4_digits5_chi_scatter.png"
     save_figure(fig, path)
     client_df.to_csv(output_dir / "f4_digits5_chi_scatter.csv", index=False)
@@ -272,13 +293,14 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
         baseline = _select_baseline_for_similarity(similarity_run, representative_candidates)
         if baseline is None:
             continue
-        similarity_value = float(np.mean([run.final_row["mean_test_acc"] for run in group]))
+        similarity_value = float(np.mean([_final_metric(run, "mean_global_test_acc", "mean_test_acc") for run in group]))
         baseline_group = grouped_candidates.get(baseline.experiment_root, [baseline])
-        baseline_value = float(np.mean([run.final_row["mean_test_acc"] for run in baseline_group]))
+        baseline_value = float(np.mean([_final_metric(run, "mean_global_test_acc", "mean_test_acc") for run in baseline_group]))
         comparison_rows.append(
             {
                 "dataset_name": similarity_run.dataset_name,
                 "group": f"Similarity-aware ({similarity_run.similarity_reference or 'sparse'})",
+                "mean_global_test_acc": similarity_value,
                 "mean_test_acc": similarity_value,
             }
         )
@@ -286,6 +308,7 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
             {
                 "dataset_name": similarity_run.dataset_name,
                 "group": f"Baseline sparse ({baseline.topology})",
+                "mean_global_test_acc": baseline_value,
                 "mean_test_acc": baseline_value,
             }
         )
@@ -294,10 +317,10 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
 
     compare_df = pd.DataFrame(comparison_rows)
     fig, ax = plt.subplots(figsize=(9, 6))
-    sns.barplot(data=compare_df, x="dataset_name", y="mean_test_acc", hue="group", ax=ax)
+    sns.barplot(data=compare_df, x="dataset_name", y="mean_global_test_acc", hue="group", ax=ax)
     ax.set_title("F5: Similarity-aware vs Sparse Mismatch Graphs")
     ax.set_xlabel("Dataset")
-    ax.set_ylabel("Final Mean Test Accuracy")
+    ax.set_ylabel("Final Mean Global Test Accuracy")
     ax.legend(frameon=True)
     path = output_dir / "f5_similarity_aware_comparison.png"
     save_figure(fig, path)

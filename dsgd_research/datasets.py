@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Dict, List, Sequence, Tuple
 import numpy as np
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader, Dataset, Subset
+from torch.utils.data import ConcatDataset, DataLoader, Dataset, Subset
 from torchvision import datasets, transforms
 
 from .config import DatasetConfig
@@ -31,6 +32,8 @@ class ClientData:
 @dataclass
 class DatasetBundle:
     clients: List[ClientData]
+    global_train_dataset: Dataset
+    global_test_dataset: Dataset
     num_classes: int
     in_channels: int
     input_shape: Tuple[int, ...]
@@ -79,6 +82,101 @@ def _default_cifar_transforms(image_size: int):
         ]
     )
     return train_transform, test_transform
+
+
+def _candidate_cifar_roots(config_path: str, name: str) -> List[Path]:
+    base_candidates = [
+        resolve_project_path(config_path),
+        Path(config_path).expanduser(),
+        Path("./data").resolve(),
+        Path("/root/d_sgd/data"),
+        Path("/root/autodl-pub"),
+        Path("/root/autodl-tmp"),
+    ]
+    dataset_dir_names = {
+        "cifar10": ["cifar-10", "cifar10", "CIFAR10"],
+        "cifar100": ["cifar-100", "cifar100", "CIFAR100"],
+    }[name]
+    extracted_dir_name = "cifar-10-batches-py" if name == "cifar10" else "cifar-100-python"
+    candidates: List[Path] = []
+    for base in base_candidates:
+        if base.name == extracted_dir_name:
+            candidates.append(base.parent)
+        candidates.append(base)
+        for dirname in dataset_dir_names:
+            candidates.append(base / dirname)
+    seen = set()
+    unique = []
+    for path in candidates:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
+def _has_torchvision_cifar(root: Path, name: str) -> bool:
+    if name == "cifar10":
+        return (root / "cifar-10-batches-py").exists()
+    return (root / "cifar-100-python").exists()
+
+
+def _nearest_existing_parent(path: Path) -> Path:
+    current = path
+    while not current.exists() and current != current.parent:
+        current = current.parent
+    return current
+
+
+def _is_writable_destination(path: Path) -> bool:
+    if "autodl-pub" in path.parts:
+        return False
+    probe = path if path.exists() else _nearest_existing_parent(path.parent)
+    if not probe.exists():
+        return False
+    try:
+        if hasattr(os, "statvfs") and os.statvfs(probe).f_flag & getattr(os, "ST_RDONLY", 1):
+            return False
+    except OSError:
+        return False
+    return os.access(probe, os.W_OK)
+
+
+def _candidate_cifar_download_roots(config_path: str) -> List[Path]:
+    candidates = [
+        resolve_project_path(config_path),
+        Path(config_path).expanduser(),
+        Path("./data").resolve(),
+        Path("/root/d_sgd/data"),
+        Path("/root/autodl-tmp/data"),
+    ]
+    seen = set()
+    unique = []
+    for path in candidates:
+        key = str(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
+def _resolve_cifar_download_root(config_path: str, name: str) -> Path:
+    for root in _candidate_cifar_download_roots(config_path):
+        if _is_writable_destination(root):
+            return root
+    candidates = ", ".join(str(path) for path in _candidate_cifar_download_roots(config_path))
+    raise OSError(
+        f"{name.upper()} was not found in the configured data roots, and none of the download roots are writable: "
+        f"{candidates}. Use --data-path with an existing extracted torchvision CIFAR directory, or a writable path."
+    )
+
+
+def _resolve_cifar_root(config_path: str, name: str) -> Tuple[Path, bool]:
+    candidates = _candidate_cifar_roots(config_path, name)
+    for root in candidates:
+        if _has_torchvision_cifar(root, name):
+            return root, False
+    return _resolve_cifar_download_root(config_path, name), True
 
 
 def _digits_transform(image_size: int):
@@ -190,6 +288,8 @@ def build_dataset_bundle(config: DatasetConfig, seed: int) -> DatasetBundle:
         similarity = exact_similarity_matrix(assignments, mu_bank)
         return DatasetBundle(
             clients=dataset_clients,
+            global_train_dataset=ConcatDataset([client.train_dataset for client in dataset_clients]),
+            global_test_dataset=ConcatDataset([client.test_dataset for client in dataset_clients]),
             num_classes=1,
             in_channels=2,
             input_shape=(2, config.dimension),
@@ -198,11 +298,11 @@ def build_dataset_bundle(config: DatasetConfig, seed: int) -> DatasetBundle:
         )
 
     if name in {"cifar10", "cifar100"}:
-        root = resolve_project_path(config.path)
+        root, should_download = _resolve_cifar_root(config.path, name)
         train_transform, test_transform = _default_cifar_transforms(config.image_size)
         dataset_cls = datasets.CIFAR10 if name == "cifar10" else datasets.CIFAR100
-        raw_train = dataset_cls(root=root, train=True, download=True)
-        raw_test = dataset_cls(root=root, train=False, download=True)
+        raw_train = dataset_cls(root=root, train=True, download=should_download)
+        raw_test = dataset_cls(root=root, train=False, download=should_download)
         train_dataset = TransformSubset(raw_train, range(len(raw_train)), transform=train_transform)
         test_dataset = TransformSubset(raw_test, range(len(raw_test)), transform=test_transform)
         train_labels = _targets_for_dataset(raw_train)
@@ -244,6 +344,8 @@ def build_dataset_bundle(config: DatasetConfig, seed: int) -> DatasetBundle:
         )
         return DatasetBundle(
             clients=clients,
+            global_train_dataset=train_dataset,
+            global_test_dataset=test_dataset,
             num_classes=10 if name == "cifar10" else 100,
             in_channels=3,
             input_shape=(3, config.image_size, config.image_size),
@@ -264,9 +366,13 @@ def _build_digits5_bundle(config: DatasetConfig, seed: int) -> DatasetBundle:
 
     transform = _digits_transform(config.image_size)
     clients: List[ClientData] = []
+    global_train_parts: List[Dataset] = []
+    global_test_parts: List[Dataset] = []
     next_client_id = 0
     for domain in config.digits5_domains:
         train_dataset, test_dataset = _load_digits_domain(domain, root, transform)
+        global_train_parts.append(train_dataset)
+        global_test_parts.append(test_dataset)
         train_partition = even_partition(range(len(train_dataset)), config.clients_per_domain)
         test_partition = even_partition(range(len(test_dataset)), config.clients_per_domain)
         domain_clients = _subset_bundle(
@@ -283,6 +389,8 @@ def _build_digits5_bundle(config: DatasetConfig, seed: int) -> DatasetBundle:
             clients.append(client)
     return DatasetBundle(
         clients=clients,
+        global_train_dataset=ConcatDataset(global_train_parts),
+        global_test_dataset=ConcatDataset(global_test_parts),
         num_classes=10,
         in_channels=3,
         input_shape=(3, config.image_size, config.image_size),

@@ -31,6 +31,11 @@ class RunRecord:
     @property
     def final_row(self) -> Dict[str, Any]:
         row = self.round_df.iloc[-1].to_dict()
+        dataset_cfg = self.config.get("dataset", {})
+        row.setdefault("mean_global_test_acc", row.get("mean_test_acc"))
+        row.setdefault("worst_global_test_acc", row.get("worst_client_acc"))
+        row.setdefault("global_client_acc_std", row.get("client_acc_std"))
+        row.setdefault("mean_global_test_loss", row.get("mean_test_loss"))
         row.update(
             {
                 "experiment_name": self.experiment_name,
@@ -43,6 +48,8 @@ class RunRecord:
                 "spectral_gap": self.spectral_gap,
                 "signal_layout": self.signal_layout,
                 "similarity_reference": self.similarity_reference,
+                "dirichlet_alpha": dataset_cfg.get("dirichlet_alpha"),
+                "classes_per_client": dataset_cfg.get("classes_per_client"),
             }
         )
         return row
@@ -154,4 +161,9 @@ def combine_client_metrics(records: Iterable[RunRecord], label_fn) -> pd.DataFra
         frames.append(df)
     if not frames:
         return pd.DataFrame()
-    return pd.concat(frames, ignore_index=True)
+    combined = pd.concat(frames, ignore_index=True)
+    if "global_test_acc" not in combined.columns and "test_acc" in combined.columns:
+        combined["global_test_acc"] = combined["test_acc"]
+    if "global_test_loss" not in combined.columns and "test_loss" in combined.columns:
+        combined["global_test_loss"] = combined["test_loss"]
+    return combined

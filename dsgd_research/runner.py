@@ -13,7 +13,7 @@ from tqdm.auto import tqdm
 
 from .config import ExperimentConfig
 from .datasets import DatasetBundle, build_dataset_bundle
-from .metrics import ClientEvalResult, aggregate_client_results, evaluate_model
+from .metrics import ClientEvalResult, aggregate_client_results, evaluate_loader, evaluate_model
 from .models import build_model
 from .topology import TopologyInfo, build_topology, save_topology, topology_similarity_score
 from .utils import (
@@ -111,19 +111,45 @@ def _create_scheduler(optimizer, config):
     raise ValueError(f"Unsupported scheduler: {config.scheduler}")
 
 
+_BATCH_NORM_TYPES = (
+    torch.nn.BatchNorm1d,
+    torch.nn.BatchNorm2d,
+    torch.nn.BatchNorm3d,
+    torch.nn.SyncBatchNorm,
+)
+
+
+def _set_batch_norm_eval(model) -> List[tuple[torch.nn.Module, bool]]:
+    states = []
+    for module in model.modules():
+        if isinstance(module, _BATCH_NORM_TYPES):
+            states.append((module, module.training))
+            module.eval()
+    return states
+
+
+def _restore_module_training_states(states: List[tuple[torch.nn.Module, bool]]) -> None:
+    for module, was_training in states:
+        module.train(was_training)
+
+
 def _train_on_batch(model, batch, optimizer, loss_name, device) -> float:
     model.train()
     optimizer.zero_grad()
     inputs, targets = batch
     inputs = inputs.to(device)
-    if loss_name == "bce":
-        targets = targets.float().to(device)
-        logits = model(inputs).view(-1)
-        loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, targets)
-    else:
-        targets = targets.long().to(device)
-        logits = model(inputs)
-        loss = torch.nn.functional.cross_entropy(logits, targets)
+    bn_states = _set_batch_norm_eval(model) if inputs.shape[0] == 1 else []
+    try:
+        if loss_name == "bce":
+            targets = targets.float().to(device)
+            logits = model(inputs).view(-1)
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, targets)
+        else:
+            targets = targets.long().to(device)
+            logits = model(inputs)
+            loss = torch.nn.functional.cross_entropy(logits, targets)
+    finally:
+        _restore_module_training_states(bn_states)
     loss.backward()
     optimizer.step()
     return float(loss.item())
@@ -145,18 +171,44 @@ def _round_robin_batches(loaders: List[DataLoader]):
 
 
 def _gossip_mix(trainers: List[ClientTrainer], topology: TopologyInfo) -> None:
-    state_dicts = [clone_state_dict(trainer.model) for trainer in trainers]
     n = len(trainers)
-    new_states: List[dict] = [{} for _ in trainers]
-    for key in state_dicts[0]:
-        stacked = torch.stack([sd[key].float() for sd in state_dicts], dim=0)  # [N, *shape]
-        w = topology.matrix.to(stacked.device)
-        mixed = (w @ stacked.view(n, -1)).view(stacked.shape)  # [N, *shape]
-        orig_dtype = state_dicts[0][key].dtype
-        for i in range(n):
-            new_states[i][key] = mixed[i].to(orig_dtype)
-    for trainer, ns in zip(trainers, new_states):
-        trainer.model.load_state_dict(ns)
+    matrix_cpu = topology.matrix.detach().cpu()
+    state_dicts = [trainer.model.state_dict() for trainer in trainers]
+    row_supports = []
+    for i in range(n):
+        support = torch.nonzero(matrix_cpu[i], as_tuple=False).flatten().tolist()
+        row_supports.append([(j, float(matrix_cpu[i, j])) for j in support])
+
+    with torch.no_grad():
+        for key in state_dicts[0]:
+            sources = [sd[key].detach() for sd in state_dicts]
+            sample = sources[0]
+
+            if not torch.is_floating_point(sample):
+                # Integer counters such as BatchNorm's num_batches_tracked are not
+                # meaningfully averaged; keep the local value for each client.
+                continue
+
+            # Fast path for fully-connected averaging, which is common and much
+            # cheaper than neighbor-wise sparse accumulation.
+            if topology.name == "all":
+                mean_value = torch.zeros_like(sample)
+                for src in sources:
+                    mean_value.add_(src, alpha=1.0 / n)
+                for sd in state_dicts:
+                    sd[key].copy_(mean_value)
+                continue
+
+            mixed_cpu = []
+            for support in row_supports:
+                mixed = torch.zeros_like(sample)
+                for j, weight in support:
+                    mixed.add_(sources[j], alpha=weight)
+                mixed_cpu.append(mixed.cpu())
+                del mixed
+
+            for sd, value in zip(state_dicts, mixed_cpu):
+                sd[key].copy_(value.to(sd[key].device, dtype=sd[key].dtype))
 
 
 def _fedavg_broadcast(trainers: List[ClientTrainer], weights: List[int]) -> None:
@@ -182,6 +234,89 @@ def _parameter_distance(models_a, models_b) -> float:
         total += (vec_a - vec_b).norm(p=2).item()
         count += 1
     return total / max(count, 1)
+
+
+def _make_eval_loader(dataset, config, shuffle: bool = False, drop_last: bool = False) -> DataLoader:
+    return DataLoader(
+        dataset,
+        batch_size=config.training.batch_size,
+        shuffle=shuffle,
+        num_workers=config.training.num_workers,
+        pin_memory=config.training.pin_memory,
+        drop_last=drop_last,
+    )
+
+
+def _has_batch_norm(model: torch.nn.Module) -> bool:
+    return any(isinstance(module, _BATCH_NORM_TYPES) for module in model.modules())
+
+
+def _build_average_model(models: List[torch.nn.Module], device: torch.device) -> torch.nn.Module:
+    average_model = deepcopy(models[0]).to(device)
+    parameter_keys = {name for name, _ in average_model.named_parameters()}
+    source_states = [model.state_dict() for model in models]
+    average_state = average_model.state_dict()
+
+    with torch.no_grad():
+        for key in parameter_keys:
+            target = average_state[key]
+            if not torch.is_floating_point(target):
+                continue
+            mean_value = torch.zeros_like(target, device=device)
+            for state in source_states:
+                mean_value.add_(state[key].detach().to(device=device, dtype=target.dtype), alpha=1.0 / len(source_states))
+            target.copy_(mean_value)
+    average_model.load_state_dict(average_state)
+    return average_model
+
+
+def _recalibrate_batch_norm(
+    model: torch.nn.Module,
+    bundle: DatasetBundle,
+    config: ExperimentConfig,
+    device: torch.device,
+    max_batches: int = 10,
+) -> None:
+    if not _has_batch_norm(model) or len(bundle.global_train_dataset) < 2:
+        return
+    for module in model.modules():
+        if isinstance(module, _BATCH_NORM_TYPES):
+            module.reset_running_stats()
+
+    was_training = model.training
+    model.train()
+    calibration_batch_size = max(config.training.batch_size, 2)
+    loader = DataLoader(
+        bundle.global_train_dataset,
+        batch_size=calibration_batch_size,
+        shuffle=True,
+        num_workers=config.training.num_workers,
+        pin_memory=config.training.pin_memory,
+        drop_last=len(bundle.global_train_dataset) > calibration_batch_size,
+    )
+    with torch.no_grad():
+        for batch_idx, (inputs, _) in enumerate(loader):
+            inputs = inputs.to(device)
+            model(inputs)
+            if batch_idx + 1 >= max_batches:
+                break
+    model.train(was_training)
+
+
+def _evaluate_average_model(
+    trainers: List[ClientTrainer],
+    bundle: DatasetBundle,
+    config: ExperimentConfig,
+    device: torch.device,
+    global_test_loader: DataLoader,
+) -> Dict[str, float]:
+    average_model = _build_average_model([trainer.model for trainer in trainers], device)
+    _recalibrate_batch_norm(average_model, bundle, config, device)
+    metrics = evaluate_loader(average_model, global_test_loader, bundle.loss_name, device)
+    del average_model
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    return metrics
 
 
 def _build_trainers(config: ExperimentConfig, bundle: DatasetBundle, device: torch.device, base_state) -> List[ClientTrainer]:
@@ -261,13 +396,14 @@ def _run_synchronized_local_steps(
 def _evaluate_all(
     trainers: List[ClientTrainer],
     bundle: DatasetBundle,
-    batch_size: int,
+    config: ExperimentConfig,
     device: torch.device,
     round_idx: int,
     total_rounds: int,
     show_progress: bool,
 ) -> List[ClientEvalResult]:
     results = []
+    global_test_loader = _make_eval_loader(bundle.global_test_dataset, config)
     progress = tqdm(
         list(zip(trainers, bundle.clients)),
         desc=f"Eval  {round_idx}/{total_rounds}",
@@ -276,15 +412,24 @@ def _evaluate_all(
         disable=not show_progress,
     )
     for trainer, client in progress:
-        train_eval = evaluate_model(trainer.model, client.train_dataset, bundle.loss_name, batch_size, device)
-        test_eval = evaluate_model(trainer.model, client.test_dataset, bundle.loss_name, batch_size, device)
+        train_eval = evaluate_model(trainer.model, client.train_dataset, bundle.loss_name, config.training.batch_size, device)
+        global_test_eval = evaluate_loader(trainer.model, global_test_loader, bundle.loss_name, device)
+        personalized_test_eval = evaluate_model(
+            trainer.model,
+            client.test_dataset,
+            bundle.loss_name,
+            config.training.batch_size,
+            device,
+        )
         results.append(
             ClientEvalResult(
                 client_id=trainer.client_id,
                 train_loss=train_eval["loss"],
                 train_acc=train_eval["acc"],
-                test_loss=test_eval["loss"],
-                test_acc=test_eval["acc"],
+                global_test_loss=global_test_eval["loss"],
+                global_test_acc=global_test_eval["acc"],
+                personalized_test_loss=personalized_test_eval["loss"],
+                personalized_test_acc=personalized_test_eval["acc"],
             )
         )
     progress.close()
@@ -453,19 +598,36 @@ def run_experiment(config: ExperimentConfig) -> Path:
         results = _evaluate_all(
             trainers,
             bundle,
-            config.training.batch_size,
+            config,
             device,
             round_idx=round_idx,
             total_rounds=config.training.rounds,
             show_progress=config.logging.show_progress,
         )
         metrics = aggregate_client_results(results)
+        avg_model_eval = _evaluate_average_model(
+            trainers,
+            bundle,
+            config,
+            device,
+            _make_eval_loader(bundle.global_test_dataset, config),
+        )
         row = {
             "round": round_idx,
             "train_loss": metrics["mean_train_loss"],
             "mean_test_acc": metrics["mean_test_acc"],
             "worst_client_acc": metrics["worst_client_acc"],
             "client_acc_std": metrics["client_acc_std"],
+            "mean_global_test_acc": metrics["mean_global_test_acc"],
+            "worst_global_test_acc": metrics["worst_global_test_acc"],
+            "global_client_acc_std": metrics["global_client_acc_std"],
+            "mean_global_test_loss": metrics["mean_global_test_loss"],
+            "avg_model_global_test_acc": avg_model_eval["acc"],
+            "avg_model_global_test_loss": avg_model_eval["loss"],
+            "personalized_mean_test_acc": metrics["personalized_mean_test_acc"],
+            "personalized_worst_client_acc": metrics["personalized_worst_client_acc"],
+            "personalized_client_acc_std": metrics["personalized_client_acc_std"],
+            "personalized_mean_test_loss": metrics["personalized_mean_test_loss"],
             "consensus_gap": consensus_gap([trainer.model for trainer in trainers]),
             "mean_model_norm": mean_state_norm([trainer.model for trainer in trainers]),
             "mean_train_acc": metrics["mean_train_acc"],
@@ -486,16 +648,19 @@ def run_experiment(config: ExperimentConfig) -> Path:
         if config.logging.show_progress:
             round_progress.set_postfix(
                 train_loss=f"{row['train_loss']:.4f}",
-                test_acc=f"{row['mean_test_acc']:.4f}",
+                global_acc=f"{row['mean_global_test_acc']:.4f}",
+                avg_acc=f"{row['avg_model_global_test_acc']:.4f}",
                 gap=f"{row['consensus_gap']:.4f}",
             )
         _status(
             (
                 f"[eval] round={round_idx}/{config.training.rounds} "
                 f"train_loss={row['train_loss']:.4f} "
-                f"test_acc={row['mean_test_acc']:.4f} "
-                f"worst_acc={row['worst_client_acc']:.4f} "
-                f"std={row['client_acc_std']:.4f} "
+                f"global_acc={row['mean_global_test_acc']:.4f} "
+                f"avg_model_acc={row['avg_model_global_test_acc']:.4f} "
+                f"personalized_acc={row['personalized_mean_test_acc']:.4f} "
+                f"worst_global_acc={row['worst_global_test_acc']:.4f} "
+                f"global_std={row['global_client_acc_std']:.4f} "
                 f"consensus_gap={row['consensus_gap']:.4f} "
                 f"fedavg_gap={row['fedavg_gap_l2']:.4f}"
             ),
@@ -508,7 +673,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
     final_results = _evaluate_all(
         trainers,
         bundle,
-        config.training.batch_size,
+        config,
         device,
         round_idx=config.training.rounds,
         total_rounds=config.training.rounds,
@@ -522,9 +687,13 @@ def run_experiment(config: ExperimentConfig) -> Path:
             {
                 "client_id": client.client_id,
                 "train_acc": stats.train_acc,
-                "test_acc": stats.test_acc,
                 "train_loss": stats.train_loss,
-                "test_loss": stats.test_loss,
+                "global_test_acc": stats.global_test_acc,
+                "global_test_loss": stats.global_test_loss,
+                "personalized_test_acc": stats.personalized_test_acc,
+                "personalized_test_loss": stats.personalized_test_loss,
+                "test_acc": stats.global_test_acc,
+                "test_loss": stats.global_test_loss,
                 "domain": client.metadata.get("domain"),
                 "class_stats": str(client.metadata.get("class_hist")),
                 "train_size": client.metadata.get("train_size"),
@@ -542,6 +711,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
             {
                 "best_round": best_round,
                 "best_mean_test_acc": best_mean_test_acc,
+                "best_mean_global_test_acc": best_mean_test_acc,
                 "topology_lambda2": topology.lambda2,
                 "spectral_gap": topology.spectral_gap,
                 "best_metrics": best_metrics,
@@ -550,7 +720,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
     _status(
         (
             f"[done] best_round={best_round} "
-            f"best_mean_test_acc={best_mean_test_acc:.4f} "
+            f"best_mean_global_test_acc={best_mean_test_acc:.4f} "
             f"saved_to={output_dir}"
         ),
         enabled=config.logging.print_metrics,
