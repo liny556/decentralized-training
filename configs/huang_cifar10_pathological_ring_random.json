@@ -1,0 +1,53 @@
+{
+  "experiment_name": "huang_cifar10_pathological",
+  "seed": 1,
+  "device": "auto",
+  "method": "dsgd",
+  "dataset": {
+    "name": "cifar10",
+    "path": "./data",
+    "num_clients": 10,
+    "partition": "pathological",
+    "classes_per_client": 8,
+    "image_size": 32,
+    "normalize": false,
+    "augment": false,
+    "coupled_test_partition": true,
+    "similarity_source": "label_histogram",
+    "client_order": "random",
+    "prototype_samples": 256
+  },
+  "model": {
+    "name": "huang_cnn",
+    "num_classes": 10
+  },
+  "training": {
+    "rounds": 300,
+    "local_epochs": 1,
+    "batch_size": 64,
+    "optimizer": "sgd",
+    "lr": 0.03,
+    "momentum": 0.0,
+    "weight_decay": 0.00001,
+    "scheduler": "none",
+    "eval_every": 10,
+    "communication_interval": 1,
+    "dsgd_update_order": "theory",
+    "full_participation": true,
+    "track_all_topology_reference": false,
+    "num_workers": 0,
+    "pin_memory": false
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 300
+  },
+  "logging": {
+    "output_root": "./outputs_huang_cifar10",
+    "save_topology": true,
+    "save_splits": true,
+    "save_best_metrics": true,
+    "show_progress": true,
+    "print_metrics": true
+  }
+}

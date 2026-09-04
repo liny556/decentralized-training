@@ -1,0 +1,38 @@
+{
+  "experiment_name": "maintex_hard_alternating",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "num_clients": 20,
+    "train_size": 100,
+    "test_size": 2000,
+    "dimension": 1000,
+    "width": 50,
+    "signal_classes": 4,
+    "signal_norm": 1.0,
+    "noise_std": 1.0,
+    "signal_layout": "alternating"
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "width": 50,
+    "init_std": 0.01
+  },
+  "training": {
+    "rounds": 1000,
+    "local_epochs": 1,
+    "batch_size": 100,
+    "lr": 0.1,
+    "momentum": 0.0,
+    "weight_decay": 0.0,
+    "scheduler": "none",
+    "eval_every": 50,
+    "communication_interval": 1,
+    "dsgd_update_order": "theory"
+  },
+  "topology": {
+    "name": "meshgrid",
+    "chi_horizon": 1000
+  }
+}

@@ -32,6 +32,16 @@ from dsgd_research.utils import ensure_dir, resolve_project_path
 
 sns.set_theme(style="whitegrid", context="talk")
 
+SIGNAL_LAYOUT_DISPLAY = {
+    "paper_noniid": "Non-IID imbalanced",
+    "non_iid_imbalanced": "Non-IID imbalanced",
+    "non_iid_clustered_imbalanced": "Non-IID imbalanced",
+    "alternating": "Non-IID balanced alternating",
+    "balanced_alternating": "Non-IID balanced alternating",
+    "non_iid_balanced_alternating": "Non-IID balanced alternating",
+    "clustered": "IID/shared signal",
+}
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate the paper's main figures and tables.")
@@ -126,17 +136,28 @@ def plot_f1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
 
 def plot_f2(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     client_df = combine_client_metrics(records, label_for_legend)
-    if client_df.empty or "chi_hat" not in client_df.columns:
+    if client_df.empty or not {"chi_hat", "chi_topo"}.intersection(client_df.columns):
         return None
     client_df = client_df.copy()
-    test_acc_col = _metric_column(client_df, "global_test_acc", "test_acc")
+    if "personalized_test_acc" in client_df.columns:
+        test_acc_col = "personalized_test_acc"
+        ylabel = "Local Test Error"
+    else:
+        test_acc_col = _metric_column(client_df, "global_test_acc", "test_acc")
+        ylabel = "Global Test Error"
+    x_col = "chi_topo" if "chi_topo" in client_df.columns else "chi_hat"
     client_df["test_error"] = 1.0 - client_df[test_acc_col]
     hue = "signal_layout" if client_df["signal_layout"].nunique() > 1 else "plot_label"
+    if hue == "signal_layout":
+        client_df["signal_layout_label"] = (
+            client_df["signal_layout"].map(SIGNAL_LAYOUT_DISPLAY).fillna(client_df["signal_layout"])
+        )
+        hue = "signal_layout_label"
     fig, ax = plt.subplots(figsize=(8.5, 6))
-    sns.scatterplot(data=client_df, x="chi_hat", y="test_error", hue=hue, s=70, alpha=0.8, ax=ax)
-    ax.set_title("F2: Synthetic Test Error vs $\\hat{\\chi}_k$")
-    ax.set_xlabel("$\\hat{\\chi}_k$")
-    ax.set_ylabel("Global Test Error")
+    sns.scatterplot(data=client_df, x=x_col, y="test_error", hue=hue, s=70, alpha=0.8, ax=ax)
+    ax.set_title("F2: Synthetic Local Test Error vs $\\chi_k^{topo}$")
+    ax.set_xlabel("$\\chi_k^{topo}$")
+    ax.set_ylabel(ylabel)
     path = output_dir / "f2_synthetic_chi_scatter.png"
     save_figure(fig, path)
     client_df.to_csv(output_dir / "f2_synthetic_chi_scatter.csv", index=False)
@@ -340,7 +361,13 @@ def main() -> None:
     generated: Dict[str, str] = {}
 
     if "f1" in figure_ids:
-        f1_records = get_figure_records(runs, manifest, "f1", ["s1"], dataset_names=["synthetic"])
+        f1_records = get_figure_records(
+            runs,
+            manifest,
+            "f1",
+            ["s1", "maintex_synthetic_iid", "maintex_hard_iid"],
+            dataset_names=["synthetic"],
+        )
         if not f1_records:
             f1_records = filter_records(runs, dataset_names=["synthetic"])
         path = plot_f1(f1_records, output_dir)
@@ -348,15 +375,46 @@ def main() -> None:
             generated["f1"] = str(path)
 
     if "f2" in figure_ids:
-        f2_records = get_figure_records(runs, manifest, "f2", ["s2"], dataset_names=["synthetic"])
+        f2_records = get_figure_records(
+            runs,
+            manifest,
+            "f2",
+            [
+                "s2",
+                "maintex_synthetic_non_iid_imbalanced",
+                "maintex_synthetic_non_iid_balanced_alternating",
+                "maintex_synthetic_noniid",
+                "maintex_synthetic_alternating",
+                "maintex_hard_non_iid_imbalanced",
+                "maintex_hard_non_iid_balanced_alternating",
+                "maintex_hard_noniid",
+                "maintex_hard_alternating",
+            ],
+            dataset_names=["synthetic"],
+            methods=["dsgd", "similarity_dsgd"],
+        )
         if not f2_records:
-            f2_records = get_figure_records(runs, manifest, "f2", ["smoke", "s2"], dataset_names=["synthetic"])
+            f2_records = get_figure_records(
+                runs,
+                manifest,
+                "f2",
+                ["smoke", "s2", "maintex"],
+                dataset_names=["synthetic"],
+                methods=["dsgd", "similarity_dsgd"],
+            )
         path = plot_f2(f2_records, output_dir)
         if path is not None:
             generated["f2"] = str(path)
 
     if "f3" in figure_ids:
-        f3_records = get_figure_records(runs, manifest, "f3", ["s3"], dataset_names=["synthetic"], methods=["dsgd", "similarity_dsgd"])
+        f3_records = get_figure_records(
+            runs,
+            manifest,
+            "f3",
+            ["s3", "maintex"],
+            dataset_names=["synthetic"],
+            methods=["dsgd", "similarity_dsgd"],
+        )
         if not f3_records:
             f3_records = filter_records(runs, dataset_names=["synthetic"], methods=["dsgd", "similarity_dsgd"])
         path = plot_f3(f3_records, output_dir)

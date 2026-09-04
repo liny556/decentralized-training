@@ -1,0 +1,38 @@
+{
+  "experiment_name": "maintex_synthetic_non_iid_imbalanced",
+  "seed": 1,
+  "method": "dsgd",
+  "dataset": {
+    "name": "synthetic",
+    "num_clients": 20,
+    "train_size": 100,
+    "test_size": 2000,
+    "dimension": 1000,
+    "width": 50,
+    "signal_classes": 4,
+    "signal_norm": 2.0,
+    "noise_std": 1.0,
+    "signal_layout": "non_iid_imbalanced"
+  },
+  "model": {
+    "name": "synthetic_cnn",
+    "width": 50,
+    "init_std": 0.01
+  },
+  "training": {
+    "rounds": 500,
+    "local_epochs": 1,
+    "batch_size": 100,
+    "lr": 1.0,
+    "momentum": 0.0,
+    "weight_decay": 0.0,
+    "scheduler": "none",
+    "eval_every": 25,
+    "communication_interval": 1,
+    "dsgd_update_order": "theory"
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 500
+  }
+}

@@ -28,8 +28,19 @@ class DatasetConfig:
     digits5_domains: List[str] = field(
         default_factory=lambda: ["mnist", "usps", "svhn", "mnist_m", "synthdigits"]
     )
+    digits5_train_fraction: float = 0.1
+    digits5_train_samples_per_domain: Optional[int] = None
+    digits5_train_subset: str = "head"
+    digits5_balance_train: bool = True
+    digits5_balance_test: bool = True
+    digits5_max_test_samples_per_domain: Optional[int] = None
+    cache_transforms: bool = False
     signal_layout: str = "clustered"
     normalize: bool = True
+    augment: bool = True
+    coupled_test_partition: bool = False
+    similarity_source: str = "input_prototype"
+    client_order: str = "identity"
     prototype_samples: int = 256
 
 
@@ -39,6 +50,7 @@ class ModelConfig:
     num_classes: int = 10
     hidden_channels: int = 64
     width: int = 2048
+    init_std: float = 0.01
 
 
 @dataclass
@@ -54,10 +66,14 @@ class TrainingConfig:
     step_milestones: List[int] = field(default_factory=list)
     gamma: float = 0.1
     eval_every: int = 1
+    eval_rounds: List[int] = field(default_factory=list)
     communication_interval: int = 1
+    dsgd_update_order: str = "gradient_then_mix"
     full_participation: bool = True
+    track_all_topology_reference: bool = True
     num_workers: int = 0
     pin_memory: bool = False
+    deterministic: bool = True
 
 
 @dataclass
@@ -138,6 +154,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--method", type=str, default=None, help="Optional method override.")
     parser.add_argument("--topology", type=str, default=None, help="Optional topology override.")
     parser.add_argument("--rounds", type=int, default=None, help="Optional training rounds override.")
+    parser.add_argument("--lr", type=float, default=None, help="Optional learning-rate override.")
     parser.add_argument("--output-root", type=str, default=None, help="Optional output root override.")
     parser.add_argument("--data-path", type=str, default=None, help="Optional dataset root override.")
     return parser.parse_args()
@@ -152,6 +169,8 @@ def apply_overrides(config: ExperimentConfig, args: argparse.Namespace) -> Exper
         config.topology.name = args.topology
     if args.rounds is not None:
         config.training.rounds = args.rounds
+    if args.lr is not None:
+        config.training.lr = args.lr
     if args.output_root is not None:
         config.logging.output_root = args.output_root
     if args.data_path is not None:

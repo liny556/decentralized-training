@@ -7,6 +7,22 @@ import numpy as np
 import torch
 from torch.utils.data import TensorDataset
 
+SUPPORTED_SIGNAL_LAYOUTS = (
+    "clustered",
+    "paper_noniid",
+    "non_iid_imbalanced",
+    "alternating",
+    "non_iid_balanced_alternating",
+    "random",
+)
+SIGNAL_LAYOUT_ALIASES = {
+    "paper_non_iid": "paper_noniid",
+    "non_iid_imbalanced": "paper_noniid",
+    "non_iid_clustered_imbalanced": "paper_noniid",
+    "balanced_alternating": "alternating",
+    "non_iid_balanced_alternating": "alternating",
+}
+
 
 @dataclass
 class SyntheticClientSpec:
@@ -27,7 +43,13 @@ def _build_mu_bank(dimension: int, signal_classes: int, signal_norm: float) -> t
     return mu_bank
 
 
+def _normalize_signal_layout(layout: str) -> str:
+    normalized = layout.strip().lower().replace("-", "_")
+    return SIGNAL_LAYOUT_ALIASES.get(normalized, normalized)
+
+
 def assign_signal_classes(num_clients: int, signal_classes: int, layout: str) -> List[int]:
+    layout = _normalize_signal_layout(layout)
     base = [idx % signal_classes for idx in range(num_clients)]
     if layout == "clustered":
         block = int(np.ceil(num_clients / signal_classes))
@@ -35,13 +57,18 @@ def assign_signal_classes(num_clients: int, signal_classes: int, layout: str) ->
         for cls in range(signal_classes):
             labels.extend([cls] * block)
         return labels[:num_clients]
+    if layout == "paper_noniid":
+        if num_clients != 20 or signal_classes != 4:
+            raise ValueError("paper_noniid layout expects num_clients=20 and signal_classes=4.")
+        return [0] + [1] * 3 + [2] * 6 + [3] * 10
     if layout == "alternating":
         return base
     if layout == "random":
         rng = np.random.default_rng()
         labels = rng.integers(0, signal_classes, size=num_clients).tolist()
         return labels
-    raise ValueError(f"Unsupported signal layout: {layout}")
+    supported = ", ".join(SUPPORTED_SIGNAL_LAYOUTS)
+    raise ValueError(f"Unsupported signal layout: {layout}. Supported layouts: {supported}.")
 
 
 def _project_noise(noise: torch.Tensor, basis: torch.Tensor) -> torch.Tensor:

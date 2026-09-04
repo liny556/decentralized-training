@@ -1,0 +1,68 @@
+{
+  "experiment_name": "maintex_digits5_topology",
+  "seed": 1,
+  "device": "auto",
+  "method": "dsgd",
+  "dataset": {
+    "name": "digits5",
+    "path": "./data",
+    "num_clients": 20,
+    "partition": "feature_skew",
+    "clients_per_domain": 4,
+    "image_size": 28,
+    "digits5_domains": [
+      "mnist",
+      "svhn",
+      "usps",
+      "synthdigits",
+      "mnist_m"
+    ],
+    "digits5_train_fraction": 1.0,
+    "digits5_train_samples_per_domain": 400,
+    "digits5_train_subset": "random",
+    "digits5_balance_train": true,
+    "digits5_balance_test": true,
+    "digits5_max_test_samples_per_domain": 1000,
+    "cache_transforms": true,
+    "normalize": true,
+    "augment": false,
+    "similarity_source": "input_prototype",
+    "client_order": "domain_alternating",
+    "prototype_samples": 100
+  },
+  "model": {
+    "name": "huang_digits_cnn",
+    "num_classes": 10
+  },
+  "training": {
+    "rounds": 100,
+    "local_epochs": 1,
+    "batch_size": 100,
+    "optimizer": "sgd",
+    "lr": 0.03,
+    "momentum": 0.0,
+    "weight_decay": 0.0,
+    "scheduler": "none",
+    "eval_every": 50,
+    "eval_rounds": [1, 2, 5, 10, 25, 50, 100],
+    "communication_interval": 1,
+    "dsgd_update_order": "theory",
+    "full_participation": true,
+    "track_all_topology_reference": false,
+    "num_workers": 0,
+    "pin_memory": true,
+    "deterministic": true
+  },
+  "topology": {
+    "name": "ring",
+    "chi_horizon": 100
+  },
+  "logging": {
+    "output_root": "./outputs_maintex_digits5_topology",
+    "save_topology": true,
+    "save_splits": true,
+    "save_best_metrics": true,
+    "show_progress": false,
+    "print_metrics": true
+  }
+}

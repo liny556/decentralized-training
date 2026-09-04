@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from copy import deepcopy
 from pathlib import Path
 from typing import Dict, List
@@ -15,7 +16,14 @@ from .config import ExperimentConfig
 from .datasets import DatasetBundle, build_dataset_bundle
 from .metrics import ClientEvalResult, aggregate_client_results, evaluate_loader, evaluate_model
 from .models import build_model
-from .topology import TopologyInfo, build_topology, save_topology, topology_similarity_score
+from .placement import apply_client_placement
+from .topology import (
+    TopologyInfo,
+    build_topology,
+    save_topology,
+    topology_signal_statistics,
+    topology_similarity_score,
+)
 from .utils import (
     clone_state_dict,
     consensus_gap,
@@ -73,6 +81,8 @@ def _resolved_experiment_name(config: ExperimentConfig) -> str:
         parts.append(f"cpc-{_slug_value(dataset.classes_per_client)}")
     if dataset.name.lower() == "synthetic":
         parts.append(f"layout-{_slug_value(dataset.signal_layout)}")
+    if dataset.client_order != "identity":
+        parts.append(f"order-{_slug_value(dataset.client_order)}")
     if config.method == "similarity_dsgd":
         parts.append(f"simref-{_slug_value(config.topology.similarity_reference)}")
         if config.topology.similarity_knn is not None:
@@ -211,11 +221,55 @@ def _gossip_mix(trainers: List[ClientTrainer], topology: TopologyInfo) -> None:
                 sd[key].copy_(value.to(sd[key].device, dtype=sd[key].dtype))
 
 
+def _theory_gossip_mix(
+    trainers: List[ClientTrainer],
+    topology: TopologyInfo,
+    pre_step_states: List[Dict[str, torch.Tensor]],
+) -> None:
+    """Apply the main.tex D-SGD update using gradients evaluated at W_k^t."""
+    n = len(trainers)
+    current_states = [trainer.model.state_dict() for trainer in trainers]
+
+    if topology.name == "all":
+        with torch.no_grad():
+            for key, sample in pre_step_states[0].items():
+                if not torch.is_floating_point(sample):
+                    continue
+                mean_pre_step = torch.zeros_like(sample)
+                for state in pre_step_states:
+                    mean_pre_step.add_(state[key], alpha=1.0 / n)
+                for idx, state in enumerate(current_states):
+                    target = state[key]
+                    target.add_(mean_pre_step - pre_step_states[idx][key])
+        return
+
+    matrix_cache = {}
+    with torch.no_grad():
+        for key, sample in pre_step_states[0].items():
+            if not torch.is_floating_point(sample):
+                continue
+            stacked_pre = torch.stack([state[key] for state in pre_step_states], dim=0)
+            cache_key = (stacked_pre.device, stacked_pre.dtype)
+            matrix = matrix_cache.get(cache_key)
+            if matrix is None:
+                matrix = topology.matrix.to(
+                    device=stacked_pre.device,
+                    dtype=stacked_pre.dtype,
+                )
+                matrix_cache[cache_key] = matrix
+            mixed_pre = torch.mm(matrix, stacked_pre.reshape(n, -1)).reshape_as(stacked_pre)
+            for idx, state in enumerate(current_states):
+                state[key].add_(mixed_pre[idx] - stacked_pre[idx])
+
+
 def _fedavg_broadcast(trainers: List[ClientTrainer], weights: List[int]) -> None:
     state_dicts = [clone_state_dict(trainer.model) for trainer in trainers]
     total = float(sum(weights))
     averaged = {}
     for key in state_dicts[0]:
+        if not torch.is_floating_point(state_dicts[0][key]):
+            averaged[key] = state_dicts[0][key].clone()
+            continue
         value = None
         for weight, state in zip(weights, state_dicts):
             contribution = state[key] * (weight / total)
@@ -329,17 +383,21 @@ def _build_trainers(config: ExperimentConfig, bundle: DatasetBundle, device: tor
             hidden_channels=config.model.hidden_channels,
             dimension=config.dataset.dimension,
             width=config.model.width or config.dataset.width,
+            init_std=config.model.init_std,
         )
         model.load_state_dict(base_state)
         model.to(device)
         optimizer = _create_optimizer(model, config.training)
         scheduler = _create_scheduler(optimizer, config.training)
+        loader_generator = torch.Generator()
+        loader_generator.manual_seed(config.seed * 1_000_003 + client.client_id)
         train_loader = DataLoader(
             client.train_dataset,
             batch_size=config.training.batch_size,
             shuffle=True,
             num_workers=config.training.num_workers,
             pin_memory=config.training.pin_memory,
+            generator=loader_generator,
         )
         trainers.append(ClientTrainer(client.client_id, model, optimizer, scheduler, train_loader, client.test_dataset))
     return trainers
@@ -355,7 +413,12 @@ def _run_synchronized_local_steps(
     round_idx: int,
     total_rounds: int,
     show_progress: bool,
+    update_order: str = "gradient_then_mix",
 ) -> List[float]:
+    if update_order not in {"gradient_then_mix", "theory"}:
+        raise ValueError(f"Unsupported D-SGD update order: {update_order}")
+    if topology is not None and update_order == "theory" and communication_interval != 1:
+        raise ValueError("The main.tex/theory D-SGD update assumes communication_interval=1.")
     round_losses = []
     local_steps = 0
     max_batches = max(len(trainer.train_loader) for trainer in trainers)
@@ -370,6 +433,11 @@ def _run_synchronized_local_steps(
         iterators = [iter(trainer.train_loader) for trainer in trainers]
         active = [True] * len(trainers)
         while any(active):
+            pre_mix_states = (
+                [clone_state_dict(trainer.model) for trainer in trainers]
+                if topology is not None and update_order == "theory"
+                else None
+            )
             progressed = False
             for idx, iterator in enumerate(iterators):
                 if not active[idx]:
@@ -386,8 +454,15 @@ def _run_synchronized_local_steps(
             local_steps += 1
             progress.update(1)
             if topology is not None and local_steps % communication_interval == 0:
-                _gossip_mix(trainers, topology)
+                if update_order == "theory":
+                    if pre_mix_states is None:
+                        raise RuntimeError("Missing pre-step states for theory D-SGD update.")
+                    _theory_gossip_mix(trainers, topology, pre_mix_states)
+                else:
+                    _gossip_mix(trainers, topology)
     if topology is not None and local_steps % communication_interval != 0:
+        if update_order == "theory":
+            raise ValueError("The main.tex/theory D-SGD update assumes communication_interval=1.")
         _gossip_mix(trainers, topology)
     progress.close()
     return round_losses
@@ -436,17 +511,90 @@ def _evaluate_all(
     return results
 
 
+def _should_evaluate(config: ExperimentConfig, round_idx: int) -> bool:
+    if round_idx == config.training.rounds:
+        return True
+    if config.training.eval_rounds:
+        return round_idx in config.training.eval_rounds
+    return round_idx % config.training.eval_every == 0
+
+
+def _evaluation_horizons(config: ExperimentConfig) -> List[int]:
+    if config.training.eval_rounds:
+        horizons = config.training.eval_rounds
+    else:
+        horizons = list(
+            range(config.training.eval_every, config.training.rounds + 1, config.training.eval_every)
+        )
+    selected = {horizon for horizon in horizons if 0 < horizon <= config.training.rounds}
+    return sorted(selected | {config.training.rounds})
+
+
+def _same_signal_type_matrix(bundle: DatasetBundle) -> tuple[List[str], torch.Tensor] | None:
+    signal_types = []
+    for client in bundle.clients:
+        signal_type = client.metadata.get("signal_class", client.metadata.get("domain"))
+        if signal_type is None:
+            return None
+        signal_types.append(str(signal_type))
+    same_type = torch.tensor(
+        [[left == right for right in signal_types] for left in signal_types],
+        dtype=torch.float32,
+    )
+    return signal_types, same_type
+
+
+def _topology_factor_rows(
+    bundle: DatasetBundle,
+    topology: TopologyInfo,
+    config: ExperimentConfig,
+) -> List[Dict]:
+    type_information = _same_signal_type_matrix(bundle)
+    if type_information is None:
+        return []
+    signal_types, same_type = type_information
+    rows = []
+    for horizon in _evaluation_horizons(config):
+        signal_exposure, diffusion_energy, topology_factor = topology_signal_statistics(
+            topology.matrix,
+            same_type,
+            horizon,
+        )
+        for position, client in enumerate(bundle.clients):
+            rows.append(
+                {
+                    "horizon": horizon,
+                    "topology_position": position,
+                    "client_id": client.client_id,
+                    "signal_type": signal_types[position],
+                    "signal_exposure": float(signal_exposure[position].item()),
+                    "diffusion_energy": float(diffusion_energy[position].item()),
+                    "topology_factor": float(topology_factor[position].item()),
+                }
+            )
+    return rows
+
+
 def run_experiment(config: ExperimentConfig) -> Path:
-    set_seed(config.seed)
+    set_seed(config.seed, deterministic=config.training.deterministic)
     device = resolve_device(config.device)
     bundle = build_dataset_bundle(config.dataset, config.seed)
     config.model.num_classes = bundle.num_classes
     resolved_experiment_name = _resolved_experiment_name(config)
     output_dir = ensure_dir(resolve_project_path(config.logging.output_root) / resolved_experiment_name / f"seed_{config.seed}")
 
+    placement = apply_client_placement(bundle, config.dataset.client_order, config.seed)
+    write_json(output_dir / "client_order.json", placement)
+
     prototypes = torch.stack([client.prototype for client in bundle.clients], dim=0)
+    if config.method == "local":
+        effective_topology_name = "single"
+    elif config.method == "fedavg":
+        effective_topology_name = "all"
+    else:
+        effective_topology_name = config.topology.name
     topology = build_topology(
-        name=config.topology.name if config.method != "local" else "single",
+        name=effective_topology_name,
         size=len(bundle.clients),
         prototypes=prototypes,
         similarity_reference=config.topology.similarity_reference,
@@ -455,10 +603,33 @@ def run_experiment(config: ExperimentConfig) -> Path:
     if config.logging.save_topology:
         save_topology(output_dir / "topology.csv", topology)
 
+    topology_factor_rows = _topology_factor_rows(bundle, topology, config)
+    if topology_factor_rows:
+        _write_csv(output_dir / "topology_factor.csv", topology_factor_rows)
+
     run_config = config.to_dict()
     run_config["resolved_experiment_name"] = resolved_experiment_name
+    run_config["client_placement"] = placement
+    run_config["topology"]["effective_name"] = topology.name
     run_config["topology"]["lambda2"] = topology.lambda2
     run_config["topology"]["spectral_gap"] = topology.spectral_gap
+    if topology_factor_rows:
+        final_horizon = max(row["horizon"] for row in topology_factor_rows)
+        final_factors = [
+            row for row in topology_factor_rows if row["horizon"] == final_horizon
+        ]
+        run_config["topology_factor"] = {
+            "signal_type": (
+                "domain" if config.dataset.name.lower() == "digits5" else "signal_class"
+            ),
+            "horizon": final_horizon,
+            "mean_signal_exposure": sum(row["signal_exposure"] for row in final_factors)
+            / len(final_factors),
+            "mean_diffusion_energy": sum(row["diffusion_energy"] for row in final_factors)
+            / len(final_factors),
+            "mean_topology_factor": sum(row["topology_factor"] for row in final_factors)
+            / len(final_factors),
+        }
     write_json(output_dir / "run_config.json", run_config)
     _status(
         (
@@ -478,6 +649,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 "class_hist": client.metadata.get("class_hist"),
                 "train_size": client.metadata.get("train_size"),
                 "test_size": client.metadata.get("test_size"),
+                "topology_position": client.metadata.get("topology_position"),
                 "train_indices": client.train_indices,
                 "test_indices": client.test_indices,
             }
@@ -492,13 +664,18 @@ def run_experiment(config: ExperimentConfig) -> Path:
         hidden_channels=config.model.hidden_channels,
         dimension=config.dataset.dimension,
         width=config.model.width or config.dataset.width,
+        init_std=config.model.init_std,
     )
     base_state = deepcopy(base_model.state_dict())
 
     trainers = _build_trainers(config, bundle, device, base_state)
     reference_trainers = None
     reference_topology = None
-    if config.method in {"dsgd", "similarity_dsgd"} and config.topology.name != "all":
+    if (
+        config.training.track_all_topology_reference
+        and config.method in {"dsgd", "similarity_dsgd"}
+        and config.topology.name != "all"
+    ):
         reference_config = deepcopy(config)
         reference_config.method = "dsgd"
         reference_config.topology.name = "all"
@@ -511,7 +688,30 @@ def run_experiment(config: ExperimentConfig) -> Path:
         similarity = normalized @ normalized.t()
     chi_horizon = config.topology.chi_horizon or config.training.rounds
     chi_hat = topology_similarity_score(topology.matrix, similarity, chi_horizon)
-    neighbor_similarity = ((topology.matrix > 0).float() * similarity).sum(dim=1) / (topology.matrix > 0).float().sum(dim=1).clamp_min(1.0)
+    chi_ideal = similarity.sum(dim=1)
+    chi_topo_normalized = (len(bundle.clients) / max(float(chi_horizon), 1.0)) * chi_hat
+    spectral_gap_safe = max(float(topology.spectral_gap), 1e-12)
+    theory_error_proxy = torch.full_like(chi_hat, float("nan"))
+    if config.dataset.name.lower() == "synthetic":
+        k_clients = max(len(bundle.clients), 1)
+        n_bar = max(float(config.dataset.train_size), 1.0)
+        width = max(float(config.model.width or config.dataset.width), 1.0)
+        dimension = max(float(config.dataset.dimension), 1.0)
+        sigma_p = max(float(config.dataset.noise_std), 1e-12)
+        mu_norm = float(config.dataset.signal_norm)
+        denom = (
+            k_clients * (sigma_p**4) * dimension
+            + (config.training.lr**2)
+            * (k_clients**2)
+            * (sigma_p**8)
+            * (dimension**3)
+            / max(n_bar * width * (spectral_gap_safe**2), 1e-12)
+        )
+        exponent = n_bar * (chi_hat.float() ** 2) * (mu_norm**4) / max(denom, 1e-12)
+        theory_error_proxy = torch.exp(-torch.clamp(exponent, max=80.0))
+    neighbor_mask = topology.matrix > 0
+    neighbor_mask.fill_diagonal_(False)
+    neighbor_similarity = (neighbor_mask.float() * similarity).sum(dim=1) / neighbor_mask.float().sum(dim=1).clamp_min(1.0)
 
     round_rows: List[Dict] = []
     best_mean_test_acc = -1.0
@@ -538,6 +738,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 round_idx=round_idx,
                 total_rounds=config.training.rounds,
                 show_progress=config.logging.show_progress,
+                update_order=config.training.dsgd_update_order,
             )
             _fedavg_broadcast(trainers, sample_sizes)
         else:
@@ -552,6 +753,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                     round_idx=round_idx,
                     total_rounds=config.training.rounds,
                     show_progress=config.logging.show_progress,
+                    update_order=config.training.dsgd_update_order,
                 )
             else:
                 round_losses = _run_synchronized_local_steps(
@@ -564,6 +766,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                     round_idx=round_idx,
                     total_rounds=config.training.rounds,
                     show_progress=config.logging.show_progress,
+                    update_order=config.training.dsgd_update_order,
                 )
 
         if reference_trainers is not None:
@@ -577,6 +780,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 round_idx=round_idx,
                 total_rounds=config.training.rounds,
                 show_progress=False,
+                update_order=config.training.dsgd_update_order,
             )
 
         for trainer in trainers:
@@ -587,7 +791,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 if trainer.scheduler is not None:
                     trainer.scheduler.step()
 
-        if round_idx % config.training.eval_every != 0 and round_idx != config.training.rounds:
+        if not _should_evaluate(config, round_idx):
             if config.logging.show_progress:
                 round_progress.set_postfix(
                     train_loss=f"{(sum(round_losses) / max(len(round_losses), 1)):.4f}",
@@ -686,6 +890,7 @@ def run_experiment(config: ExperimentConfig) -> Path:
         final_rows.append(
             {
                 "client_id": client.client_id,
+                "topology_position": client.metadata.get("topology_position"),
                 "train_acc": stats.train_acc,
                 "train_loss": stats.train_loss,
                 "global_test_acc": stats.global_test_acc,
@@ -700,7 +905,14 @@ def run_experiment(config: ExperimentConfig) -> Path:
                 "test_size": client.metadata.get("test_size"),
                 "degree": int(topology.degrees[idx]),
                 "chi_hat": float(chi_hat[idx].item()),
+                "chi_topo": float(chi_hat[idx].item()),
+                "chi_ideal": float(chi_ideal[idx].item()),
+                "chi_topo_normalized": float(chi_topo_normalized[idx].item()),
                 "neighbor_similarity": float(neighbor_similarity[idx].item()),
+                "lambda2": float(topology.lambda2),
+                "spectral_gap": float(topology.spectral_gap),
+                "mixing_time_proxy": float(1.0 / spectral_gap_safe),
+                "theory_error_proxy": float(theory_error_proxy[idx].item()),
             }
         )
     _write_csv(output_dir / "metrics_client_final.csv", final_rows)

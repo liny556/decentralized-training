@@ -165,3 +165,25 @@ def topology_similarity_score(matrix: torch.Tensor, similarity: torch.Tensor, ho
         scores += weighted.sum(dim=1)
         power = power @ matrix
     return scores
+
+
+def topology_signal_statistics(
+    matrix: torch.Tensor,
+    same_type: torch.Tensor,
+    horizon: int,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute S_k(T), Q_k(T), and G_k(T) from the cumulative graph filter."""
+    if horizon < 1:
+        raise ValueError("horizon must be positive.")
+    if same_type.shape != matrix.shape:
+        raise ValueError("same_type must have the same shape as the mixing matrix.")
+
+    power = torch.eye(matrix.shape[0], dtype=matrix.dtype, device=matrix.device)
+    cumulative = torch.zeros_like(matrix)
+    for _ in range(horizon):
+        cumulative.add_(power)
+        power = power @ matrix
+    signal_exposure = (cumulative * same_type.to(cumulative)).sum(dim=1)
+    diffusion_energy = cumulative.square().sum(dim=1)
+    topology_factor = signal_exposure.square() / diffusion_energy.clamp_min(1e-12)
+    return signal_exposure, diffusion_energy, topology_factor
