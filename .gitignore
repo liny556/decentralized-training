@@ -2,13 +2,13 @@ __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
 .pytest_cache/
+.venv/
 .DS_Store
 
 # Downloaded datasets and generated experiment artifacts.
-data/
-outputs/
-outputs_*/
-figures_cifar_smoke/
-figures_huang_*/
-figures_maintex_*/
+/data/
+/outputs/
+/outputs_*/
+/figures/
+/figures_*/
 *.tar.gz

@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, List, Optional
 
 import matplotlib
 
@@ -45,12 +45,12 @@ SIGNAL_LAYOUT_DISPLAY = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate the paper's main figures and tables.")
-    parser.add_argument("--outputs-root", default="outputs", help="Root directory that contains experiment outputs.")
-    parser.add_argument("--figures-root", default="figures", help="Directory where plots and tables will be written.")
+    parser.add_argument("--outputs-root", help="Root directory that contains experiment outputs.")
+    parser.add_argument("--figures-root", help="Directory where plots and tables will be written.")
     parser.add_argument(
         "--figures",
         nargs="+",
-        default=["f1", "f2", "f3", "t1", "f4", "f5"],
+        type=str.lower, choices=["f1", "f2", "f3", "t1", "f4", "f5"],
         help="Subset of figure ids to generate.",
     )
     parser.add_argument(
@@ -58,14 +58,34 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Optional JSON manifest that maps figure ids to explicit experiment roots.",
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Plot only smoke runs. Defaults to outputs_demo and figures_demo.",
+    )
+    args = parser.parse_args()
+    if args.demo and args.manifest:
+        parser.error("Use --manifest for paper runs only.")
+    if args.demo and args.figures and set(args.figures) - {"f1", "f2", "f3"}:
+        parser.error("The demo supports only f1, f2 and f3.")
+    args.outputs_root = args.outputs_root or ("outputs_demo" if args.demo else "outputs")
+    args.figures_root = args.figures_root or ("figures_demo" if args.demo else "figures")
+    return args
 
 
 def load_manifest(path: Optional[str]) -> Dict[str, List[str]]:
     if path is None:
         return {}
     manifest_path = resolve_project_path(path)
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or not manifest:
+        raise SystemExit("Expected a nonempty JSON object mapping figure IDs to experiment paths.")
+    for key, roots in manifest.items():
+        if key not in {"f1", "f2", "f3", "t1", "f4", "f5"}:
+            raise SystemExit(f"Unknown figure ID {key} in {path}")
+        if not isinstance(roots, list) or not roots or not all(isinstance(root, str) and root for root in roots):
+            raise SystemExit(f"Expected a nonempty list of paths for {key} in {path}")
+    return manifest
 
 
 def label_for_legend(record: RunRecord) -> str:
@@ -89,9 +109,27 @@ def short_label(record: RunRecord) -> str:
     return record.topology
 
 
-def get_figure_records(records: List[RunRecord], manifest: Dict[str, List[str]], figure_id: str, default_prefixes: List[str], **kwargs) -> List[RunRecord]:
+def is_smoke_run(record: RunRecord) -> bool:
+    return any(
+        name.lower().startswith(("smoke", "demo"))
+        for name in (record.experiment_name, record.experiment_root.name)
+    )
+
+
+def get_figure_records(
+    records: List[RunRecord],
+    manifest: Dict[str, List[str]],
+    figure_id: str,
+    default_prefixes: List[str],
+    **kwargs,
+) -> List[RunRecord]:
     roots = manifest.get(figure_id)
-    selected = filter_records(records, roots=roots, prefixes=None if roots else default_prefixes, **kwargs)
+    selected = filter_records(records, roots=roots, prefixes=None if roots else default_prefixes or None, **kwargs)
+    if roots:
+        present = {run.experiment_root.resolve() for run in selected}
+        missing = [root for root in roots if resolve_project_path(root).resolve() not in present]
+        if missing:
+            raise SystemExit(f"{figure_id} has missing or incompatible runs in {', '.join(missing)}")
     return selected
 
 
@@ -280,21 +318,15 @@ def plot_f4(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
 
 
 def _select_baseline_for_similarity(target: RunRecord, candidates: List[RunRecord]) -> Optional[RunRecord]:
-    exact = [
-        record
-        for record in candidates
-        if record.dataset_name == target.dataset_name
-        and record.method == "dsgd"
-        and record.topology == (target.similarity_reference or "")
-    ]
-    if exact:
-        return exact[0]
-    fallback = [
-        record
-        for record in candidates
-        if record.dataset_name == target.dataset_name and record.method == "dsgd" and record.topology not in {"all", "single"}
-    ]
-    return fallback[0] if fallback else None
+    for record in candidates:
+        if (
+            record.dataset_name == target.dataset_name
+            and record.partition == target.partition
+            and record.method == "dsgd"
+            and record.topology == target.similarity_reference
+        ):
+            return record
+    return None
 
 
 def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], output_dir: Path) -> Optional[Path]:
@@ -313,6 +345,11 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
         similarity_run = group[0]
         baseline = _select_baseline_for_similarity(similarity_run, representative_candidates)
         if baseline is None:
+            print(
+                f"Skipping {similarity_run.experiment_name} because its "
+                f"{similarity_run.similarity_reference} baseline is missing.",
+                file=sys.stderr,
+            )
             continue
         similarity_value = float(np.mean([_final_metric(run, "mean_global_test_acc", "mean_test_acc") for run in group]))
         baseline_group = grouped_candidates.get(baseline.experiment_root, [baseline])
@@ -352,12 +389,15 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
 def main() -> None:
     args = parse_args()
     manifest = load_manifest(args.manifest)
-    figure_ids = [figure_id.lower() for figure_id in args.figures]
-    output_dir = ensure_dir(resolve_project_path(args.figures_root))
-    runs = scan_runs(args.outputs_root)
+    defaults = ["f1", "f2", "f3"] if args.demo else ["f1", "f2", "f3", "t1", "f4", "f5"]
+    figure_ids = args.figures or list(manifest) or defaults
+    if manifest and set(figure_ids) - manifest.keys():
+        raise SystemExit("The manifest must include every requested figure.")
+    runs = [run for run in scan_runs(args.outputs_root) if is_smoke_run(run) == args.demo]
     if not runs:
-        raise SystemExit(f"No runs found under {resolve_project_path(args.outputs_root)}")
-
+        mode = "smoke" if args.demo else "non-smoke"
+        raise SystemExit(f"No {mode} runs found under {resolve_project_path(args.outputs_root)}")
+    output_dir = ensure_dir(resolve_project_path(args.figures_root))
     generated: Dict[str, str] = {}
 
     if "f1" in figure_ids:
@@ -365,11 +405,9 @@ def main() -> None:
             runs,
             manifest,
             "f1",
-            ["s1", "maintex_synthetic_iid", "maintex_hard_iid"],
+            [] if args.demo else ["s1_", "maintex_synthetic_iid", "maintex_hard_iid"],
             dataset_names=["synthetic"],
         )
-        if not f1_records:
-            f1_records = filter_records(runs, dataset_names=["synthetic"])
         path = plot_f1(f1_records, output_dir)
         if path is not None:
             generated["f1"] = str(path)
@@ -379,8 +417,8 @@ def main() -> None:
             runs,
             manifest,
             "f2",
-            [
-                "s2",
+            [] if args.demo else [
+                "s2_",
                 "maintex_synthetic_non_iid_imbalanced",
                 "maintex_synthetic_non_iid_balanced_alternating",
                 "maintex_synthetic_noniid",
@@ -393,15 +431,6 @@ def main() -> None:
             dataset_names=["synthetic"],
             methods=["dsgd", "similarity_dsgd"],
         )
-        if not f2_records:
-            f2_records = get_figure_records(
-                runs,
-                manifest,
-                "f2",
-                ["smoke", "s2", "maintex"],
-                dataset_names=["synthetic"],
-                methods=["dsgd", "similarity_dsgd"],
-            )
         path = plot_f2(f2_records, output_dir)
         if path is not None:
             generated["f2"] = str(path)
@@ -411,12 +440,10 @@ def main() -> None:
             runs,
             manifest,
             "f3",
-            ["s3", "maintex"],
+            [] if args.demo else ["s3_", "maintex_synthetic_", "maintex_hard_"],
             dataset_names=["synthetic"],
             methods=["dsgd", "similarity_dsgd"],
         )
-        if not f3_records:
-            f3_records = filter_records(runs, dataset_names=["synthetic"], methods=["dsgd", "similarity_dsgd"])
         path = plot_f3(f3_records, output_dir)
         if path is not None:
             generated["f3"] = str(path)
@@ -434,11 +461,16 @@ def main() -> None:
             generated["f4"] = str(path)
 
     if "f5" in figure_ids:
-        f5_records = get_figure_records(runs, manifest, "f5", ["e5"], methods=["similarity_dsgd"])
-        path = plot_f5(f5_records, runs, output_dir)
+        f5_records = get_figure_records(runs, manifest, "f5", ["e1_", "e4_", "e5_"])
+        path = plot_f5(filter_records(f5_records, methods=["similarity_dsgd"]), f5_records, output_dir)
         if path is not None:
             generated["f5"] = str(path)
 
+    for figure_id in figure_ids:
+        if figure_id not in generated:
+            print(f"Skipped {figure_id}. No matching runs or required metrics.", file=sys.stderr)
+    if not generated:
+        raise SystemExit("No matching figures. Check the requested experiments and output root.")
     summary_path = output_dir / "generated_figures.json"
     summary_path.write_text(json.dumps(generated, indent=2, ensure_ascii=True), encoding="utf-8")
     print(f"Generated {len(generated)} figure/table artifacts in {output_dir}")

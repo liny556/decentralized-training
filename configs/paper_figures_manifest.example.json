@@ -1,30 +1,32 @@
 {
   "f1": [
-    "outputs/s1_synthetic_convergence_all",
-    "outputs/s1_synthetic_convergence_ring",
-    "outputs/s1_synthetic_convergence_star"
+    "outputs/s1_synthetic_convergence__method-dsgd__topology-all__layout-clustered",
+    "outputs/s1_synthetic_convergence__method-dsgd__topology-ring__layout-clustered",
+    "outputs/s1_synthetic_convergence__method-dsgd__topology-star__layout-clustered"
   ],
   "f2": [
-    "outputs/s2_synthetic_clustered",
-    "outputs/s2_synthetic_alternating"
+    "outputs/s2_synthetic_clustered__method-dsgd__topology-meshgrid__layout-clustered",
+    "outputs/s2_synthetic_alternating__method-dsgd__topology-meshgrid__layout-alternating"
   ],
   "f3": [
-    "outputs/s3_synthetic_fedavg_gap_all",
-    "outputs/s3_synthetic_fedavg_gap_ring",
-    "outputs/s3_synthetic_fedavg_gap_star"
+    "outputs/s3_synthetic_fedavg_gap__method-dsgd__topology-all__layout-clustered",
+    "outputs/s3_synthetic_fedavg_gap__method-dsgd__topology-ring__layout-clustered",
+    "outputs/s3_synthetic_fedavg_gap__method-dsgd__topology-star__layout-clustered"
   ],
   "t1": [
-    "outputs/e1_cifar10_pathological",
-    "outputs/e2_cifar10_dirichlet_alpha01",
-    "outputs/e2_cifar10_dirichlet_alpha03",
-    "outputs/e2_cifar10_dirichlet_alpha08",
-    "outputs/e3_cifar100_pathological"
+    "outputs/e1_cifar10_pathological__method-dsgd__topology-ring__cpc-2",
+    "outputs/e2_cifar10_dirichlet_alpha01__method-dsgd__topology-ring__alpha-0.1",
+    "outputs/e2_cifar10_dirichlet_alpha03__method-dsgd__topology-ring__alpha-0.3",
+    "outputs/e2_cifar10_dirichlet_alpha08__method-dsgd__topology-ring__alpha-0.8",
+    "outputs/e3_cifar100_pathological__method-dsgd__topology-ring__cpc-10"
   ],
   "f4": [
-    "outputs/e4_digits5_feature_skew"
+    "outputs/e4_digits5_feature_skew__method-dsgd__topology-ring__cpc-2"
   ],
   "f5": [
-    "outputs/e5_cifar10_similarity_graph",
-    "outputs/e5_digits5_similarity_graph"
+    "outputs/e5_cifar10_similarity_graph__method-similarity_dsgd__topology-similarity_aware__cpc-2__simref-ring",
+    "outputs/e1_cifar10_pathological__method-dsgd__topology-ring__cpc-2",
+    "outputs/e5_digits5_similarity_graph__method-similarity_dsgd__topology-similarity_aware__cpc-2__simref-meshgrid",
+    "outputs/e4_digits5_feature_skew__method-dsgd__topology-meshgrid__cpc-2"
   ]
 }

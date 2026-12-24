@@ -1,0 +1,10 @@
+# Choose matching torch and torchvision wheels for the target CPU or GPU.
+torch>=2.2,<3
+torchvision>=0.17,<1
+numpy>=1.24,<3
+Pillow>=9.5
+scipy>=1.10
+tqdm>=4.65
+pandas>=2.0,<3
+matplotlib>=3.7,<4
+seaborn>=0.13,<0.14
