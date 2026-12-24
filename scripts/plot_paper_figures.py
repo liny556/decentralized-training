@@ -44,7 +44,7 @@ SIGNAL_LAYOUT_DISPLAY = {
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate the paper's main figures and tables.")
+    parser = argparse.ArgumentParser(description="Plot synthetic, CIFAR and Digits-5 experiments.")
     parser.add_argument("--outputs-root", help="Root directory that contains experiment outputs.")
     parser.add_argument("--figures-root", help="Directory where plots and tables will be written.")
     parser.add_argument(
@@ -162,7 +162,7 @@ def plot_f1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     for label, group in stats.groupby("plot_label"):
         ax.plot(group["round"], group["mean"], linewidth=2.5, label=label)
         ax.fill_between(group["round"], group["mean"] - group["std"], group["mean"] + group["std"], alpha=0.18)
-    ax.set_title("F1: Synthetic Train Loss vs Iteration")
+    ax.set_title("Training loss by round on synthetic data")
     ax.set_xlabel("Round")
     ax.set_ylabel("Mean Train Loss")
     ax.legend(frameon=True)
@@ -193,7 +193,7 @@ def plot_f2(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
         hue = "signal_layout_label"
     fig, ax = plt.subplots(figsize=(8.5, 6))
     sns.scatterplot(data=client_df, x=x_col, y="test_error", hue=hue, s=70, alpha=0.8, ax=ax)
-    ax.set_title("F2: Synthetic Local Test Error vs $\\chi_k^{topo}$")
+    ax.set_title("Client test error on synthetic data")
     ax.set_xlabel("$\\chi_k^{topo}$")
     ax.set_ylabel(ylabel)
     path = output_dir / "f2_synthetic_chi_scatter.png"
@@ -227,7 +227,7 @@ def plot_f3(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     )
     for _, row in stats.iterrows():
         ax.annotate(row["topology"], (row["spectral_gap"], row["mean"]), textcoords="offset points", xytext=(5, 5), fontsize=10)
-    ax.set_title("F3: Gap to FedAvg vs Spectral Gap")
+    ax.set_title("Distance to FedAvg on synthetic data")
     ax.set_xlabel("Spectral Gap $1-\\lambda_2$")
     ax.set_ylabel("Final $\\ell_2$ Gap to FedAvg")
     path = output_dir / "f3_gap_to_fedavg_vs_spectral_gap.png"
@@ -295,7 +295,7 @@ def plot_t1(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     table.auto_set_font_size(False)
     table.set_fontsize(10)
     table.scale(1.1, 1.5)
-    ax.set_title("T1: Empirical Main Results (Global Test)", pad=16)
+    ax.set_title("Global test accuracy by dataset and method", pad=16)
     path = output_dir / "t1_empirical_summary.png"
     save_figure(fig, path)
     return path
@@ -308,7 +308,7 @@ def plot_f4(records: List[RunRecord], output_dir: Path) -> Optional[Path]:
     test_acc_col = _metric_column(client_df, "global_test_acc", "test_acc")
     fig, ax = plt.subplots(figsize=(8.5, 6))
     sns.scatterplot(data=client_df, x="chi_hat", y=test_acc_col, hue="domain", s=75, alpha=0.85, ax=ax)
-    ax.set_title("F4: Digits-5 Client Accuracy vs $\\hat{\\chi}_k$")
+    ax.set_title("Digits-5 client accuracy by signal similarity")
     ax.set_xlabel("$\\hat{\\chi}_k$")
     ax.set_ylabel("Global Test Accuracy")
     path = output_dir / "f4_digits5_chi_scatter.png"
@@ -376,7 +376,7 @@ def plot_f5(similarity_records: List[RunRecord], all_records: List[RunRecord], o
     compare_df = pd.DataFrame(comparison_rows)
     fig, ax = plt.subplots(figsize=(9, 6))
     sns.barplot(data=compare_df, x="dataset_name", y="mean_global_test_acc", hue="group", ax=ax)
-    ax.set_title("F5: Similarity-aware vs Sparse Mismatch Graphs")
+    ax.set_title("Similarity-aware graphs and sparse baselines")
     ax.set_xlabel("Dataset")
     ax.set_ylabel("Final Mean Global Test Accuracy")
     ax.legend(frameon=True)

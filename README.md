@@ -4,19 +4,10 @@
 
 [Paper](https://arxiv.org/abs/2612.37375) · [Experiment guide](docs/experiments.md) · [MIT license](LICENSE) · [Citation](#citation)
 
-How much does a client's position in a communication graph affect learning?
-The Digits-5 experiment in Table 12 keeps the ring fixed and varies which
-clients are neighbors. Compare the three placements at the same round.
-
-```mermaid
-flowchart LR
-  R["20 clients on one ring"] --> C["Clustered"]
-  R --> A["Alternating"]
-  R --> B["Random"]
-  C --> E["Own-domain and global error at round 100"]
-  A --> E
-  B --> E
-```
+These experiments study how communication graphs and client placement affect
+decentralized training. Synthetic experiments vary the strength and placement
+of signals across clients. CIFAR and Digits-5 test how those effects change when
+clients see different classes or image domains.
 
 ## Quick start
 
@@ -32,15 +23,13 @@ python scripts/plot_paper_figures.py --demo
 
 Look for five rounds in `outputs_demo/smoke_synthetic__method-dsgd__topology-ring__layout-clustered/seed_7/metrics_round.csv` and a loss curve in `figures_demo/f1_synthetic_train_loss.png`. Run the tests with `python -m unittest discover -s tests`.
 
-## Reproduction guide
+## Experiments
 
-| Paper comparison | Commands and corresponding settings | Coverage |
+| Experiment | What to compare | Run scripts |
 | --- | --- | --- |
-| [Table 12](https://arxiv.org/pdf/2612.37375#page=51) · Digits-5 | [BatchNorm](scripts/run_maintex_digits5_topology.sh) and [no BatchNorm with Kaiming initialization](scripts/run_maintex_digits5_nobn.sh) | 20 clients, 100 examples per client, 100 updates, seeds 1–3. Compare the three ring placements. |
-| [Figure 1](https://arxiv.org/pdf/2612.37375#page=9) and [Table 1](https://arxiv.org/pdf/2612.37375#page=10) · synthetic comparisons | [Synthetic suite](scripts/run_maintex_hard.sh) and [topology statistics](dsgd_research/topology.py) | Related diagnostics only. The suite uses 20 clients and three seeds. Exact matched layouts and the 16-client lazy-ring sweep require additional experiment definitions. |
-| [Rotated MNIST](https://arxiv.org/pdf/2612.37375#page=51) | No dedicated entry point in this snapshot | The binary rotation experiment is outside the available suites. |
-
-These links describe the available settings. Numerical agreement with the published results has yet to be verified. The plot IDs `f1`–`f5` and `t1` belong to earlier diagnostics and have their own numbering.
+| [Synthetic experiments](docs/experiments.md#synthetic-experiments) | Training loss and test accuracy across signal layouts and five graph topologies. Both suites use 20 clients and seeds 1–3. | [Original settings](scripts/run_maintex_theory.sh) · [Adjusted settings](scripts/run_maintex_hard.sh) · [Topology statistics](dsgd_research/topology.py) |
+| [Digits-5 experiments](docs/experiments.md#digits-5-experiments) | Own-domain and global accuracy for clustered, random and alternating placements on a 20-client ring. Each client has 100 training examples. Both suites use 100 updates and seeds 1–3. | [BatchNorm](scripts/run_maintex_digits5_topology.sh) · [No BatchNorm with Kaiming initialization](scripts/run_maintex_digits5_nobn.sh) |
+| [CIFAR experiments](docs/experiments.md#cifar-experiments) | Class-restricted and Dirichlet partitions across 10 clients, 300 rounds and seeds 1–5. | [CIFAR-10](scripts/run_huang_cifar10.sh) · [CIFAR-100](scripts/run_huang_cifar100.sh) |
 
 ### Run the Digits-5 comparison
 
@@ -55,9 +44,9 @@ bash scripts/run_maintex_digits5_nobn.sh
 
 Read the round-100 rows of the two `*_checkpoints.csv` files in `figures_maintex_digits5_topology/` and `figures_maintex_digits5_nobn_placement/`. The [guide](docs/experiments.md#reading-the-digits-5-results) explains the placement labels and conversion from accuracy to percentage error. Use fresh output and figure directories for shortened runs to keep them separate from full runs.
 
-### Other experiments
+### Additional experiments and analysis
 
-The [experiment guide](docs/experiments.md) covers the synthetic diagnostics, Huang-style benchmarks, earlier CIFAR and Digits-5 sweeps, plotting manifests and [aggregation](docs/experiments.md#aggregate-a-single-configuration). Each run saves its effective options in `run_config.json`. [Archived outputs and the draft](docs/archive.md) remain accessible at the original revision.
+The [five-client Digits-5 benchmark](docs/experiments.md#five-client-digits-5-benchmark) assigns one client to each domain. For larger sweeps, see [combined experiments](docs/experiments.md#combined-experiments), [seed aggregation](docs/experiments.md#aggregate-a-single-configuration) and [plotting](docs/experiments.md#plot-experiment-results). Each run saves its effective options in `run_config.json`.
 
 ## Citation
 
