@@ -4,17 +4,15 @@ Start with the [installation and demo](../README.md#quick-start). Run all comman
 
 ## Experiment index
 
-| Scope | Launcher in `scripts/` | Configuration family in `configs/` | Default seeds | Output and plot directories |
+| Experiment | Launcher in `scripts/` | Configuration family in `configs/` | Default seeds | Output and plot directories |
 | --- | --- | --- | --- | --- |
-| Table 12 settings with BatchNorm | `run_maintex_digits5_topology.sh` | `maintex_digits5_topology_random`, `maintex_digits5_ring_domain_*` | 1–3 | `outputs_maintex_digits5_topology/`, `figures_maintex_digits5_topology/` |
-| Table 12 settings without BatchNorm | `run_maintex_digits5_nobn.sh` | `maintex_digits5_nobn_*` | 1–3 | `outputs_maintex_digits5_nobn_placement/`, `figures_maintex_digits5_nobn_placement/` |
-| Related synthetic diagnostics | `run_maintex_hard.sh` | `maintex_hard_*` | 1–3 | `outputs_maintex_hard/`, `figures_maintex_hard/` |
-| Earlier synthetic settings | `run_maintex_theory.sh` | `maintex_synthetic_*` | 1–3 | `outputs_maintex/`, `figures_maintex/` |
-| Huang-style comparison suites | `run_huang_cifar10.sh`, `run_huang_cifar100.sh`, `run_huang_digits5.sh` | `huang_<dataset>_*` | 1–5 | `outputs_huang_<dataset>/`, `figures_huang_<dataset>/` |
-| Earlier empirical subset | `run_experiments_minimal.sh` | E1, E2, E5 and optional Digits-5 | 1–3 | `outputs/`, `figures_minimal/` |
-| Earlier full sweep | `run_experiments_full.sh` | S1–S3, E1–E5, optional A1 | 1–5 | `outputs/`, `figures_full/` |
-
-The synthetic suites give context for the paper's graph and placement studies. They do not provide an exact rerun of the matched-block comparison in Figure 1(a) or the 16-client lazy ring of Table 1. The binary Rotated MNIST study requires code outside this snapshot.
+| Digits-5 ring placements with BatchNorm | `run_maintex_digits5_topology.sh` | `maintex_digits5_topology_random`, `maintex_digits5_ring_domain_*` | 1–3 | `outputs_maintex_digits5_topology/`, `figures_maintex_digits5_topology/` |
+| Digits-5 ring placements without BatchNorm | `run_maintex_digits5_nobn.sh` | `maintex_digits5_nobn_*` | 1–3 | `outputs_maintex_digits5_nobn_placement/`, `figures_maintex_digits5_nobn_placement/` |
+| Synthetic experiments with adjusted settings | `run_maintex_hard.sh` | `maintex_hard_*` | 1–3 | `outputs_maintex_hard/`, `figures_maintex_hard/` |
+| Synthetic experiments with original settings | `run_maintex_theory.sh` | `maintex_synthetic_*` | 1–3 | `outputs_maintex/`, `figures_maintex/` |
+| CIFAR and five-client Digits-5 benchmarks | `run_huang_cifar10.sh`, `run_huang_cifar100.sh`, `run_huang_digits5.sh` | `huang_<dataset>_*` | 1–5 | `outputs_huang_<dataset>/`, `figures_huang_<dataset>/` |
+| CIFAR-10 and optional Digits-5 sweep | `run_experiments_minimal.sh` | `e1_*`, `e2_*`, `e5_*` and optional `e4_*` | 1–3 | `outputs/`, `figures_minimal/` |
+| Combined synthetic, CIFAR and Digits-5 sweep | `run_experiments_full.sh` | `s1_*`–`s3_*`, `e1_*`–`e5_*`, optional `a1_*` | 1–5 | `outputs/`, `figures_full/` |
 
 ## Run files
 
@@ -70,24 +68,26 @@ For ImageFolder data, arrange the two local domains as follows.
     test/0 ... 9/
 ```
 
-The optional Digits-5 stages in the two earlier sweeps check both local domains under `DATA_PATH` before launching. They also recognize FedBN directories with `test.pkl` and either `train.pkl` or `partitions/train_part*.pkl`. To check the layout without downloading or loading data, run `python -m scripts.check_digits5 --data-path "$DATA_PATH"`. Use trusted sources for pickle data.
+The optional Digits-5 stages in the two combined sweeps check both local domains under `DATA_PATH` before launching. They also recognize FedBN directories with `test.pkl` and either `train.pkl` or `partitions/train_part*.pkl`. To check the layout without downloading or loading data, run `python -m scripts.check_digits5 --data-path "$DATA_PATH"`. Use trusted sources for pickle data.
 
-## Reading the Digits-5 results
+## Digits-5 experiments
 
-Run the [two Digits-5 suites](../README.md#run-the-digits-5-comparison) with their default seeds and rounds. The topology suite includes comparisons beyond the ring. For [Table 12](https://arxiv.org/pdf/2612.37375#page=51), select `round == 100` and check `seeds == 3` in both files.
+### Reading the Digits-5 results
+
+Run the [two Digits-5 suites](../README.md#run-the-digits-5-comparison) with their default seeds and rounds. The topology suite includes comparisons beyond the ring. To compare placements on the fixed ring, select `round == 100` and check `seeds == 3` in both files.
 
 | File | Ring rows for Clustered, Random and Alternating |
 | --- | --- |
 | `figures_maintex_digits5_topology/maintex_digits5_topology_checkpoints.csv` | `Clustered`, `D-SGD (ring)`, `Alternating` |
 | `figures_maintex_digits5_nobn_placement/maintex_digits5_nobn_placement_checkpoints.csv` | `Clustered`, `Random`, `Alternating` |
 
-Check seeds 1–3 in the corresponding `*_runs.csv`. Use `own_domain_test_acc_mean` for own-domain performance and `global_test_acc_mean` for the balanced mixture. The CSVs report accuracy fractions. For the paper's error percentages, use `100 * (1 - mean_accuracy)` and scale the corresponding `*_std` by 100.
+Check seeds 1–3 in the corresponding `*_runs.csv`. Use `own_domain_test_acc_mean` for own-domain performance and `global_test_acc_mean` for the balanced mixture. The CSVs report accuracy fractions. To convert accuracy to percentage error, use `100 * (1 - mean_accuracy)` and scale the corresponding `*_std` by 100.
 
-## Topology-sensitive Digits-5 bundle
+### Graph topology and client placement
 
 The five-client Huang-style benchmark is too small for a clean topology comparison. A five-node ring has diameter two,
 and the implemented exponential graph is identical to the complete graph at
-that size. The topology-sensitive bundle therefore keeps the Huang Digits CNN
+that size. The 20-client experiment therefore keeps the Huang Digits CNN
 and feature-skew data while matching the synthetic experiment's structural
 regime with 20 clients, 100 randomly sampled training examples per client, one
 full-batch update per communication round, and plain SGD. The primary run uses
@@ -156,7 +156,7 @@ The topology-sensitive configs materialize their deterministic Digits-5
 transforms once per run. This changes only input-loading cost. Selected sample
 indices and transformed tensor values are unchanged.
 
-## Synthetic diagnostics
+## Synthetic experiments
 
 These two suites implement the same D-SGD update under different synthetic settings.
 
@@ -179,8 +179,8 @@ Both parameter families remain available for comparison.
 
 | Config family | Meaning | `signal_norm` | LR | Rounds | Eval interval |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `maintex_synthetic_*` | Original/legacy run | 2.0 | 1.0 | 500 | 25 |
-| `maintex_hard_*` | Later adjusted rerun | 1.0 | 0.1 | 1000 | 50 |
+| `maintex_synthetic_*` | Original settings | 2.0 | 1.0 | 500 | 25 |
+| `maintex_hard_*` | Adjusted settings | 1.0 | 0.1 | 1000 | 50 |
 
 `scripts/run_maintex_hard.sh` points only to the adjusted `maintex_hard_*`
 family. Every output also stores the fully resolved values in
@@ -192,7 +192,9 @@ The D-SGD update is
 loss/accuracy and all three test modes (local model/local test, local
 model/global test, and averaged model/global test).
 
-## Huang-style CIFAR-10 decentralized bundle
+## CIFAR experiments
+
+### CIFAR-10
 
 The CIFAR-10 bundle uses the experimental setting from
 [Huang et al. (ICLR 2024)](https://openreview.net/pdf?id=EcetCr4trp) while
@@ -234,7 +236,7 @@ position, neighbors, and edge similarities for every run.
 `run_huang_cifar10_suite.py` writes one log per run and skips completed
 config/seed combinations on restart.
 
-## Huang-style CIFAR-100 decentralized bundle
+### CIFAR-100
 
 The CIFAR-100 bundle mirrors the CIFAR-10 method and topology matrix while
 using the CIFAR-100 setting stated by Huang et al.
@@ -252,7 +254,7 @@ split uses 20 classes/client, as specified for CIFAR-100 in the paper. Results
 and plots are written separately under `outputs_huang_cifar100` and
 `figures_huang_cifar100`.
 
-## Huang-style Digits-5 decentralized bundle
+## Five-client Digits-5 benchmark
 
 The Digits-5 suite uses one client for each of MNIST, SVHN, USPS, SynthDigits,
 and MNIST-M. It follows the architecture and preprocessing implementation cited
@@ -279,9 +281,9 @@ cited FedBN architecture table and released implementation contain three
 convolutional layers and three fully connected layers. The suite follows the
 executable reference implementation so the choice is reproducible.
 
-## Earlier experiments
+## Combined experiments
 
-The two launchers below share `outputs/` by default. Specify different `OUTPUT_ROOT` values to avoid mixing results. The minimal launcher runs an empirical subset. The full launcher also runs the synthetic S1–S3 experiments. Use `RUN_DIGITS5=0` to omit the optional Digits-5 stages.
+The two launchers below share `outputs/` by default. Specify different `OUTPUT_ROOT` values to avoid mixing results. The minimal launcher runs an empirical subset. The full launcher also runs synthetic experiments on convergence, signal layouts and the gap to FedAvg. Use `RUN_DIGITS5=0` to omit the optional Digits-5 stages.
 
 ```bash
 OUTPUT_ROOT=outputs_minimal DATA_PATH=/path/to/data bash scripts/run_experiments_minimal.sh
@@ -303,34 +305,25 @@ python scripts/aggregate_runs.py \
 
 The resulting `aggregated_metrics.csv` contains the last recorded metrics for each seed. Other methods and topologies have different directory names.
 
-### Plot earlier runs
+### Plot experiment results
 
-The plot IDs are local to [the plotting utility](../scripts/plot_paper_figures.py). The following table lists the earlier experiment families that supply them.
-
-| ID | Experiment family | Artifact |
-| --- | --- | --- |
-| `f1` | S1 or IID synthetic diagnostics | Training loss curves |
-| `f2` | S2 or non-IID synthetic diagnostics | Client error against signal statistic |
-| `f3` | S3 or synthetic diagnostics | Gap to FedAvg against spectral gap |
-| `t1` | E1–E3 | Empirical global accuracy table |
-| `f4` | E4 | Digits-5 accuracy scatter |
-| `f5` | E5 with corresponding E1 or E4 baseline | Similarity-aware graph comparison |
+The [plotting utility](../scripts/plot_paper_figures.py) generates training loss curves, client error plots and comparisons with FedAvg for synthetic runs. For CIFAR and Digits-5, it summarizes global accuracy and compares similarity-aware graphs with sparse baselines. The second command below selects the three synthetic plots using their command-line IDs.
 
 ```bash
 python scripts/plot_paper_figures.py --outputs-root outputs --figures-root figures
 python scripts/plot_paper_figures.py --manifest configs/paper_figures_manifest.example.json --figures f1 f2 f3
 ```
 
-The first command selects matching runs and reports missing plots. The [example manifest](../configs/paper_figures_manifest.example.json) selects a subset of the earlier full sweep by exact project-relative paths. Adapt the paths when using a custom output root and pass that root with `--outputs-root`. Each requested ID must have all its listed directories. For `f5`, include the matching sparse baseline for each dataset. The minimal suite omits the meshgrid baseline for Digits-5, so that comparison is skipped.
+The first command selects matching runs and reports missing plots. The [example manifest](../configs/paper_figures_manifest.example.json) selects a subset of the full sweep by exact project-relative paths. Adapt the paths when using a custom output root and pass that root with `--outputs-root`. Each requested ID must have all its listed directories. For `f5`, include the matching sparse baseline for each dataset. The minimal suite omits the meshgrid baseline for Digits-5, so that comparison is skipped.
 
 The default plotter excludes runs whose experiment name or experiment directory begins with `smoke` or `demo`. Use `--demo` for the five-round example. Manually shortened runs keep their original experiment names, so always give them separate output and figure roots. Review `generated_figures.json` for this invocation's files.
 
 ## Notes
 
-- The earlier empirical summary uses global test accuracy. Every client model is evaluated on the same full test set. Client-local test split accuracy is retained as `personalized_*`.
+- The CIFAR summary uses global test accuracy. Every client model is evaluated on the same full test set. Client-local test split accuracy is retained as `personalized_*`.
 - `mean_test_acc`, `worst_client_acc`, `client_acc_std`, and `test_acc` are kept as backward-compatible aliases for the new global-test metrics in newly generated runs.
 - `avg_model_global_test_acc` evaluates the averaged/consensus model on the global test set. BatchNorm statistics are refreshed with up to 10 global-train batches before this evaluation.
 - `complete-graph D-SGD` and `FedAvg` are both supported so you can check the expected alignment.
 - `chi_hat` is logged for every client using either the exact synthetic similarity matrix or a prototype cosine proxy.
-- `communication_interval` is exposed in configs for the appendix communication-budget sweep.
+- `communication_interval` is exposed in configs for the communication-budget sweep.
 - Progress bars and metric logging are enabled by default through `logging.show_progress=true` and `logging.print_metrics=true`.
