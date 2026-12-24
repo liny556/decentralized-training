@@ -57,7 +57,7 @@ Read the round-100 rows of the two `*_checkpoints.csv` files in `figures_maintex
 
 ### Other experiments
 
-The [experiment guide](docs/experiments.md) covers the synthetic diagnostics, Huang-style benchmarks, earlier CIFAR and Digits-5 sweeps, plotting manifests and [aggregation](docs/experiments.md#aggregate-a-single-configuration). Each run saves its effective options in `run_config.json`. [Archived outputs and the draft](docs/archive.md) remain accessible at the original revision.
+The [experiment guide](docs/experiments.md) covers the synthetic diagnostics, Huang-style benchmarks, earlier CIFAR and Digits-5 sweeps, plotting manifests and [aggregation](docs/experiments.md#aggregate-a-single-configuration). Each run saves its effective options in `run_config.json`.
 
 ## Citation
 

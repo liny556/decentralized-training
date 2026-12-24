@@ -1,6 +1,6 @@
 # Experiment guide
 
-Start with the [installation and demo](../README.md#quick-start). Run all commands from the project root. Consult the [paper](https://arxiv.org/abs/2612.37375) for the definitions of the reported metrics. Historical measurements below describe prior runs and have not been independently revalidated.
+Start with the [installation and demo](../README.md#quick-start). Run all commands from the project root. Consult the [paper](https://arxiv.org/abs/2612.37375) for the definitions of the reported metrics.
 
 ## Experiment index
 
@@ -81,7 +81,7 @@ Run the [two Digits-5 suites](../README.md#run-the-digits-5-comparison) with the
 | `figures_maintex_digits5_topology/maintex_digits5_topology_checkpoints.csv` | `Clustered`, `D-SGD (ring)`, `Alternating` |
 | `figures_maintex_digits5_nobn_placement/maintex_digits5_nobn_placement_checkpoints.csv` | `Clustered`, `Random`, `Alternating` |
 
-Check seeds 1–3 in the corresponding `*_runs.csv`. Use `own_domain_test_acc_mean` for own-domain performance and `global_test_acc_mean` for the balanced mixture. The CSVs report accuracy fractions. For the paper's error percentages, use `100 * (1 - mean_accuracy)` and scale the corresponding `*_std` by 100. Keep the round-50 diagnostics below separate from this comparison.
+Check seeds 1–3 in the corresponding `*_runs.csv`. Use `own_domain_test_acc_mean` for own-domain performance and `global_test_acc_mean` for the balanced mixture. The CSVs report accuracy fractions. For the paper's error percentages, use `100 * (1 - mean_accuracy)` and scale the corresponding `*_std` by 100.
 
 ## Topology-sensitive Digits-5 bundle
 
@@ -117,15 +117,9 @@ the `Clustered`, `Random`, and `Alternating` placements on the same ring.
 The placement ablation keeps the graph, client data and communication budget
 fixed. The two suites have separate default output directories.
 
-The diagnostic figure keeps train loss, train accuracy, test loss, and test
-accuracy in one artifact. Its communication-round axis is logarithmic so the
-finite-time checkpoints `1/2/5/10/25/50/100` are visible instead of being
-compressed near the origin. Regular graph families should be compared at the
-same checkpoint. In the three-seed run at round 50, global accuracy is `66.5%`
-for all-to-all, `65.6%` for exponential, `60.2%` for meshgrid, and `56.1%` for
-ring. All-to-all and exponential are expected to be close because both mix
-quickly. Star is retained as an irregular-degree stress case and need not be
-ordered by spectral gap alone on non-IID real data.
+The diagnostic figure shows training and test loss and accuracy on a
+logarithmic round axis. Compare topologies at the same checkpoint
+(`1/2/5/10/25/50/100`). The star graph tests the effect of unequal degrees.
 
 For the fixed-ring row, the primary metric is own-domain test accuracy. Client
 `k`'s local model is evaluated on its domain test set, matching the theorem's
@@ -147,9 +141,8 @@ experimental hypothesis.
 The no-BN control keeps the data splits, client placement, Huang Digits CNN
 architecture, optimizer, learning rate, full-batch schedule, ring, and
 evaluation horizons unchanged. It replaces the five BatchNorm modules with
-identity maps and uses standard Kaiming-ReLU initialization, since the original
-BatchNorm-oriented default initialization remains near chance without
-normalization. It then runs the three fixed-ring placements. Both normalization
+identity maps and uses standard Kaiming-ReLU initialization.
+It then runs the three fixed-ring placements. Both normalization
 and initialization change in this comparison. The strict
 same-initialization diagnostic is retained under the model name
 `huang_digits_cnn_no_bn`.
@@ -158,12 +151,6 @@ same-initialization diagnostic is retained under the model name
 DATA_PATH=/path/to/unpacked/digit_dataset \
   bash scripts/run_maintex_digits5_nobn.sh
 ```
-
-At round 50, the three-seed own-domain accuracies are `44.8%`, `42.6%`, and
-`40.9%` for Clustered, Random, and Alternating. The corresponding BatchNorm run
-is `64.9%`, `60.4%`, and `59.8%`. A separate compact-CNN pilot using the hard
-synthetic learning rate was rejected because it reduced overall accuracy and did not
-produce spectral-gap ordering, so it is not part of either formal suite.
 
 The topology-sensitive configs materialize their deterministic Digits-5
 transforms once per run. This changes only input-loading cost. Selected sample
